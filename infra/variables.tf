@@ -21,22 +21,27 @@ variable "access_key" {
     Scaleway access key (the public identifier, NOT the secret key) used to
     look up the current IAM principal via the scaleway_iam_api_key data
     source. The looked-up user_id or application_id is used as the admin
-    principal in the bucket policy, which is required to avoid implicit-deny
-    lockout with Version 2023-04-17 policies.
+    principal in the bucket policy admin statements.
+
+    REQUIRED (no default): this configuration fails closed. Without a valid
+    access_key, the bucket policy cannot include admin statements, and the
+    2023-04-17 implicit-deny model would lock the IAM principal running
+    OpenTofu out of all non-GetObject S3 actions on the bucket.
 
     Set via TF_VAR_access_key from the SCW_ACCESS_KEY environment variable,
-    or directly in terraform.tfvars. The access key is not sensitive (it is
-    the public half of the credential pair); the secret key is never read,
-    stored, or output by this configuration.
-
-    When empty, no admin statement is added to the bucket policy. In that
-    case the IAM principal running OpenTofu is implicitly denied all S3
-    actions except s3:GetObject (granted to Principal "*"), and only the
-    Organization owner retains inherent bucket policy edit rights.
+    or directly in terraform.tfvars. Marked sensitive so it is redacted
+    from plan/apply output. The secret key is never read, stored, or
+    output by this configuration — the scaleway_iam_api_key data source
+    schema deletes secret_key entirely.
   EOT
   type        = string
-  default     = ""
-  sensitive   = false
+  sensitive   = true
+  nullable    = false
+
+  validation {
+    condition     = length(var.access_key) > 0
+    error_message = "access_key must be a non-empty string. Set TF_VAR_access_key from SCW_ACCESS_KEY or add access_key to terraform.tfvars. This configuration fails closed: without a valid access_key the bucket policy cannot grant admin actions and the IAM principal would be locked out by the 2023-04-17 implicit-deny model."
+  }
 }
 
 variable "site_bucket_name" {

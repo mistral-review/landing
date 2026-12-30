@@ -37,9 +37,10 @@ https://mistral-review.com
 
 - **Bucket**: private, website configuration enabled (`index.html`).
   Bucket policy (Scaleway format `2023-04-17`) grants public `s3:GetObject`
-  on objects only (`Principal: "*"`), plus specific admin actions for the
-  current IAM principal (looked up via `scaleway_iam_api_key`) when
-  `access_key` is set — required to avoid implicit-deny IAM lockout.
+  on objects only (`Principal: "*"`), plus specific documented admin actions
+  for the current IAM principal (looked up via `scaleway_iam_api_key` using
+  the REQUIRED `access_key` variable). Fail-closed: the config refuses to
+  plan if the principal cannot be resolved.
 - **Pipeline chain**: DNS stage → TLS stage (managed Let's Encrypt cert) →
   Cache stage (fallback TTL 3600s) → Backend stage (S3 website origin).
   Only the apex FQDN is attached to the DNS stage — no `www` subdomain.
@@ -79,21 +80,22 @@ export AWS_SECRET_ACCESS_KEY="$SCW_SECRET_KEY"
 
 Never commit credentials. `terraform.tfvars` is git-ignored.
 
-**Bucket policy admin principal**: set `TF_VAR_access_key="$SCW_ACCESS_KEY"`
-(or `access_key` in `terraform.tfvars`) so the `scaleway_iam_api_key` data
-source can look up the current IAM principal (`user_id` or `application_id`)
-for the bucket policy admin statements. Without it, the IAM principal is
-locked out of all non-`GetObject` S3 actions by the 2023-04-17 implicit-deny
-model. See [Bucket policy and implicit-deny lockout](#bucket-policy-and-implicit-deny-lockout-2023-04-17).
+**Required: bucket policy admin principal.** Set `TF_VAR_access_key="$SCW_ACCESS_KEY"`
+(or `access_key` in `terraform.tfvars`). This is a **required** variable —
+the configuration fails closed without it. The `scaleway_iam_api_key` data
+source uses it to look up the current IAM principal (`user_id` or
+`application_id`) for the bucket policy admin statements. See
+[Bucket policy and implicit-deny lockout](#bucket-policy-and-implicit-deny-lockout-2023-04-17).
 
 ## Setup
 
 ```bash
 cd landing/infra
 
-# 1. (Optional) Copy and edit variables — all variables have defaults,
-#    so this step can be skipped for the standard setup.
-cp terraform.tfvars.example terraform.tfvars
+# 1. Set the REQUIRED access_key (fail-closed — the config refuses to
+#    plan without it):
+export TF_VAR_access_key="$SCW_ACCESS_KEY"
+#    Or add access_key = "SCW..." to terraform.tfvars (see example file).
 
 # 2. Initialise with the remote state backend.
 #    The state bucket name is supplied here (partial backend config):
@@ -111,6 +113,10 @@ tofu apply
 ### Offline validation (no cloud access needed)
 
 ```bash
+# access_key is required even for offline validation (fail-closed).
+# Use a dummy value — the mocked provider never makes real API calls.
+export TF_VAR_access_key="SCWDummyAccessKeyForOfflineTests"
+
 tofu init -backend=false
 tofu fmt -check
 tofu validate
@@ -181,7 +187,22 @@ policies.
 > format for 2023-04-17 policies. It appears only in the deprecated
 > 2012-10-17 examples in the provider documentation.
 
-The bucket policy in `main.tf` therefore includes:
+**Supported S3 actions** (verified against the official docs:
+[bucket policies](https://www.scaleway.com/en/docs/object-storage/access-control/bucket-policies/)
+and [S3-IAM permissions equivalence](https://www.scaleway.com/en/docs/object-storage/reference-content/s3-iam-permissions-equivalence/)):
+
+The bucket policy uses only actions from the documented supported list.
+The following actions are **NOT valid in bucket policies** and are
+controlled by IAM alone:
+
+| Action | Reason |
+|---|---|
+| `s3:CreateBucket` | Bucket must exist before a policy can attach |
+| `s3:GetBucketPolicy` | Policy management is IAM-scoped, not subject to bucket policy implicit deny |
+| `s3:PutBucketPolicy` | Same — otherwise no one could ever fix a broken policy |
+| `s3:DeleteBucketPolicy` | Same |
+
+The bucket policy in `main.tf` therefore includes three statements:
 
 1. **`AllowPublicReadObjects`** — `s3:GetObject` on `bucket/*` for
    `Principal: "*"`. This is the minimum needed for the S3 website endpoint
@@ -189,21 +210,35 @@ The bucket policy in `main.tf` therefore includes:
    **cannot** list the bucket (`s3:ListBucket` is not granted to `*`) and
    cannot write or delete anything.
 
-2. **`AllowAdminPrincipalBucket`** + **`AllowAdminPrincipalObjects`** —
-   specific S3 actions (NOT `s3:*`) for the current IAM principal, looked
-   up via the `scaleway_iam_api_key` data source. Only included when
-   `var.access_key` is set. Without these statements, the IAM principal
-   running OpenTofu would be locked out of `ListBucket`, `PutObject`,
-   `PutBucketPolicy`, `GetBucketWebsite`, etc., and only the Organization
-   owner could recover access.
+2. **`AllowAdminPrincipalBucket`** — documented bucket-level actions
+   (`s3:ListBucket`, `s3:GetBucketLocation`, `s3:GetBucketAcl`,
+   `s3:GetBucketWebsite`, `s3:PutBucketWebsite`, `s3:DeleteBucketWebsite`,
+   `s3:GetBucketVersioning`, `s3:PutBucketVersioning`, `s3:GetBucketTagging`,
+   `s3:PutBucketTagging`, `s3:DeleteBucket`) on the bucket resource for the
+   current IAM principal.
+
+3. **`AllowAdminPrincipalObjects`** — documented object-level actions
+   (`s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`) on `bucket/*` for
+   the current IAM principal, needed by the CI file-sync workflow.
+
+#### Fail-closed design
+
+This configuration **fails closed** — it refuses to plan or apply if the
+admin principal cannot be resolved:
+
+1. **`access_key` is a REQUIRED variable** (no default) with a nonempty
+   validation rule. An empty or missing value fails at plan time.
+2. **The `scaleway_iam_api_key` data source is always queried** (no `count`
+   conditional). If the access key is invalid, the data source read fails.
+3. **A `lifecycle.precondition` on the bucket policy** verifies that the
+   looked-up principal matches `^(user_id|application_id):<UUID>$`. If the
+   API key is not associated with a user or application, the principal
+   would be `user_id:` (empty UUID) and the precondition blocks the plan.
+
+This ensures a real apply can never produce a bucket policy that locks out
+the admin.
 
 #### Setting the access key
-
-The `scaleway_iam_api_key` data source requires the `access_key` (the
-public identifier, **not** the secret key) to look up whether the current
-credential belongs to a `user_id` or an `application_id`. The data source
-schema deletes `secret_key` entirely — no secret is read, stored in state,
-or output.
 
 ```bash
 # Option A: environment variable (CI recommended)
@@ -219,13 +254,26 @@ env:
   TF_VAR_access_key: ${{ secrets.SCW_ACCESS_KEY }}
 ```
 
-**When `access_key` is empty** (the default), the bucket policy contains
-only the public-read statement. The IAM principal running OpenTofu is then
-implicitly denied all S3 actions except `s3:GetObject`. The first `apply`
-would succeed (creating the bucket policy requires `PutBucketPolicy` which
-is allowed before the policy exists), but all subsequent applies and CI
-file syncs would fail with `AccessDenied`. Only the Organization owner
-could recover by editing the bucket policy manually.
+The variable is marked `sensitive = true` so it is redacted from plan/apply
+output. It is still stored in the Terraform state (as all input variables
+are) — the access key is the public identifier, not the secret key. The
+`scaleway_iam_api_key` data source schema deletes `secret_key` entirely;
+no secret is read, stored, or output.
+
+#### Extra IAM permissions required
+
+The IAM principal running OpenTofu needs the `ObjectStorageFullAccess`
+permission set (or equivalent). Specifically, the following permissions
+are **not** coverable by bucket policies and must come from IAM:
+
+- **Bucket creation** (`s3:CreateBucket`) — the bucket must exist before a
+  policy can attach to it
+- **Bucket policy management** (`s3:GetBucketPolicy`, `s3:PutBucketPolicy`,
+  `s3:DeleteBucketPolicy`) — these are IAM-scoped and not subject to the
+  bucket policy's implicit deny
+
+All other S3 operations on the existing bucket are governed by the bucket
+policy statements described above.
 
 ## Cutover constraints
 
@@ -275,9 +323,9 @@ could recover by editing the bucket policy manually.
 | `versions.tf` | OpenTofu + provider version constraints |
 | `providers.tf` | Scaleway provider configuration |
 | `backend.tf` | S3 remote state (partial config, `use_lockfile`) |
-| `variables.tf` | Input variables (all have defaults) |
-| `main.tf` | Bucket, bucket policy, pipeline, and all Edge Services stages |
-| `dns.tf` | DNS zone data source + apex ALIAS record |
+| `variables.tf` | Input variables (`access_key` is REQUIRED, all others have defaults) |
+| `main.tf` | IAM principal lookup, bucket, bucket policy, pipeline, and all Edge Services stages |
+| `dns.tf` | DNS zone data source + apex ALIAS record (with `default_fqdn` precondition) |
 | `outputs.tf` | Stack outputs |
-| `tests/infra.tftest.hcl` | Offline tests with mocked provider (5 test runs) |
+| `tests/infra.tftest.hcl` | Offline tests with mocked provider (6 test runs incl. fail-closed rejection) |
 | `terraform.tfvars.example` | Example variable values |

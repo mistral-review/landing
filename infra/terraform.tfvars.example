@@ -1,13 +1,13 @@
 # Copy this file to terraform.tfvars and adjust values.
 # terraform.tfvars is git-ignored; never commit real values.
 
-# Recommended: set the access key so the scaleway_iam_api_key data source
-# can look up the current IAM principal (user_id or application_id) for
-# the bucket policy admin statements. Without it, the IAM principal running
-# OpenTofu is locked out of all non-GetObject S3 actions (2023-04-17
-# implicit deny). The access key is the public identifier, NOT the secret.
+# REQUIRED: Scaleway access key (public identifier, NOT the secret key).
+# Used by the scaleway_iam_api_key data source to look up the current IAM
+# principal (user_id or application_id) for the bucket policy admin
+# statements. The configuration fails closed without it — the 2023-04-17
+# implicit-deny model would lock out the admin.
 # Alternatively: export TF_VAR_access_key="$SCW_ACCESS_KEY"
-# access_key = "SCW..."
+access_key = "SCW..."
 
 # Optional: globally unique name for the site bucket.
 # Default: "mistral-review-landing" (override if already taken).

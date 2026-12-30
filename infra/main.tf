@@ -15,21 +15,24 @@
 # or an application, then use the matching principal format. The access_key
 # is the public identifier (not the secret key); the data source schema
 # deletes secret_key entirely, so no secret is read, stored, or output.
+#
+# access_key is a REQUIRED variable (fail-closed): the data source is always
+# queried, and a precondition on the bucket policy below verifies that the
+# looked-up principal is non-empty and well-formed before any apply proceeds.
 
 data "scaleway_iam_api_key" "current" {
-  count      = var.access_key != "" ? 1 : 0
   access_key = var.access_key
 }
 
 locals {
   # Build the admin principal string from the looked-up API key.
   # An API key belongs to exactly one of: a user or an application.
-  # try() returns "" when the data source is not queried (count = 0).
-  admin_principal = try(
-    data.scaleway_iam_api_key.current[0].application_id != ""
-    ? "application_id:${data.scaleway_iam_api_key.current[0].application_id}"
-    : "user_id:${data.scaleway_iam_api_key.current[0].user_id}",
-    ""
+  # If both are empty the result is "user_id:" (invalid) — caught by the
+  # bucket policy precondition below, failing the plan before any apply.
+  admin_principal = (
+    data.scaleway_iam_api_key.current.application_id != ""
+    ? "application_id:${data.scaleway_iam_api_key.current.application_id}"
+    : "user_id:${data.scaleway_iam_api_key.current.user_id}"
   )
 }
 
@@ -80,16 +83,26 @@ resource "scaleway_object_bucket_website_configuration" "site" {
 # The only exception is the Organization owner, who retains inherent
 # rights to create and edit bucket policies.
 #
-# This policy therefore has up to two statements:
+# Supported actions (verified against the official Scaleway docs:
+#   - https://www.scaleway.com/en/docs/object-storage/access-control/bucket-policies/
+#   - https://www.scaleway.com/en/docs/object-storage/reference-content/s3-iam-permissions-equivalence/
+# )
+#
+# Actions NOT valid in bucket policies (controlled by IAM alone):
+#   - s3:CreateBucket          — bucket must exist before a policy attaches
+#   - s3:GetBucketPolicy       — policy management is IAM-scoped, not
+#   - s3:PutBucketPolicy         subject to bucket policy implicit deny
+#   - s3:DeleteBucketPolicy      (otherwise no one could ever fix a policy)
+#
+# This policy has three statements:
 #   1. AllowPublicReadObjects — public s3:GetObject on objects only, the
 #      minimum needed for the S3 website endpoint to serve files.
 #      Anonymous principals can read objects but cannot list the bucket
 #      or write/delete anything.
-#   2. AllowAdminPrincipal — specific S3 actions (NOT s3:*) for the
-#      current IAM principal (looked up via scaleway_iam_api_key), so
-#      the OpenTofu provider and the CI sync workflow retain the actions
-#      they need. Only included when var.access_key is set; without it
-#      the IAM principal is locked out of all non-GetObject actions.
+#   2. AllowAdminPrincipalBucket — documented bucket-level S3 actions for
+#      the current IAM principal (looked up via scaleway_iam_api_key).
+#   3. AllowAdminPrincipalObjects — documented object-level S3 actions
+#      (GetObject, PutObject, DeleteObject) for CI file sync.
 resource "scaleway_object_bucket_policy" "site" {
   bucket     = scaleway_object_bucket.site.name
   project_id = var.project_id != "" ? var.project_id : null
@@ -97,64 +110,75 @@ resource "scaleway_object_bucket_policy" "site" {
   policy = jsonencode({
     Version = "2023-04-17"
     Id      = "SiteBucketPolicy"
-    Statement = concat(
-      [
-        {
-          Sid       = "AllowPublicReadObjects"
-          Effect    = "Allow"
-          Principal = "*"
-          Action    = ["s3:GetObject"]
-          Resource  = ["${scaleway_object_bucket.site.name}/*"]
-        },
-      ],
-      local.admin_principal != "" ? [
-        {
-          Sid    = "AllowAdminPrincipalBucket"
-          Effect = "Allow"
-          Principal = {
-            SCW = local.admin_principal
-          }
-          # Bucket-level actions needed by the OpenTofu provider
-          # (create/read/update/delete bucket, website config, policy,
-          # versioning, tags) and by the CI sync workflow (ListBucket).
-          Action = [
-            "s3:CreateBucket",
-            "s3:DeleteBucket",
-            "s3:ListBucket",
-            "s3:GetBucketLocation",
-            "s3:GetBucketAcl",
-            "s3:GetBucketPolicy",
-            "s3:PutBucketPolicy",
-            "s3:DeleteBucketPolicy",
-            "s3:GetBucketWebsite",
-            "s3:PutBucketWebsite",
-            "s3:DeleteBucketWebsite",
-            "s3:GetBucketVersioning",
-            "s3:PutBucketVersioning",
-            "s3:GetBucketTagging",
-            "s3:PutBucketTagging",
-          ]
-          Resource = [scaleway_object_bucket.site.name]
-        },
-        {
-          Sid    = "AllowAdminPrincipalObjects"
-          Effect = "Allow"
-          Principal = {
-            SCW = local.admin_principal
-          }
-          # Object-level actions needed by the CI sync workflow
-          # (upload new files, delete stale files) and by the provider
-          # (read objects, force_destroy cleanup).
-          Action = [
-            "s3:GetObject",
-            "s3:PutObject",
-            "s3:DeleteObject",
-          ]
-          Resource = ["${scaleway_object_bucket.site.name}/*"]
-        },
-      ] : []
-    )
+    Statement = [
+      {
+        Sid       = "AllowPublicReadObjects"
+        Effect    = "Allow"
+        Principal = "*"
+        Action    = ["s3:GetObject"]
+        Resource  = ["${scaleway_object_bucket.site.name}/*"]
+      },
+      {
+        Sid    = "AllowAdminPrincipalBucket"
+        Effect = "Allow"
+        Principal = {
+          SCW = local.admin_principal
+        }
+        # Bucket-level actions from the official Scaleway supported list.
+        # Covers: provider bucket read/refresh (ListBucket, GetBucketLocation,
+        # GetBucketAcl, GetBucketVersioning, GetBucketTagging), provider
+        # website config management (GetBucketWebsite, PutBucketWebsite,
+        # DeleteBucketWebsite), provider tagging/versioning updates
+        # (PutBucketTagging, PutBucketVersioning), CI sync listing
+        # (ListBucket), and bucket deletion on destroy (DeleteBucket).
+        Action = [
+          "s3:ListBucket",
+          "s3:GetBucketLocation",
+          "s3:GetBucketAcl",
+          "s3:GetBucketWebsite",
+          "s3:PutBucketWebsite",
+          "s3:DeleteBucketWebsite",
+          "s3:GetBucketVersioning",
+          "s3:PutBucketVersioning",
+          "s3:GetBucketTagging",
+          "s3:PutBucketTagging",
+          "s3:DeleteBucket",
+        ]
+        Resource = [scaleway_object_bucket.site.name]
+      },
+      {
+        Sid    = "AllowAdminPrincipalObjects"
+        Effect = "Allow"
+        Principal = {
+          SCW = local.admin_principal
+        }
+        # Object-level actions from the official Scaleway supported list.
+        # Covers: CI file sync (PutObject, DeleteObject, GetObject) and
+        # provider object reads.
+        Action = [
+          "s3:GetObject",
+          "s3:PutObject",
+          "s3:DeleteObject",
+        ]
+        Resource = ["${scaleway_object_bucket.site.name}/*"]
+      },
+    ]
   })
+
+  lifecycle {
+    # Fail closed: verify the looked-up principal is well-formed before
+    # any apply proceeds. If the access_key is invalid, or the API key is
+    # not associated with a user or application, admin_principal would be
+    # "user_id:" (empty UUID) — an invalid principal that would produce a
+    # broken bucket policy and lock out the admin.
+    precondition {
+      condition = can(regex(
+        "^(user_id|application_id):[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+        local.admin_principal
+      ))
+      error_message = "The looked-up IAM principal ('${local.admin_principal}') is empty or malformed. Expected 'user_id:<UUID>' or 'application_id:<UUID>'. Verify that TF_VAR_access_key / access_key is a valid Scaleway access key associated with an IAM user or application. This configuration fails closed to prevent the 2023-04-17 implicit-deny model from locking out the admin."
+    }
+  }
 }
 
 # ============================================================================
