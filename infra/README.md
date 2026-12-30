@@ -17,6 +17,13 @@ https://mistral-review.com
                    │
         ▼
 ┌─────────────────────────────────────────┐
+│  Edge Services Plan Subscription        │
+│  (starter tier — prerequisite for       │
+│   pipeline creation)                    │
+└──────────────────┬──────────────────────┘
+                   │
+        ▼
+┌─────────────────────────────────────────┐
 │  Edge Services Pipeline                 │
 │  ┌──────┐  ┌─────┐  ┌───────┐  ┌─────┐ │
 │  │ DNS  │─▶│ TLS │─▶│ Cache │─▶│ S3  │ │
@@ -35,6 +42,13 @@ https://mistral-review.com
               └──────────────────────┘
 ```
 
+- **Edge Services plan**: the project is subscribed to the `starter` plan
+  (lowest-cost tier, no WAF requests, no paid add-ons) via
+  `scaleway_edge_services_plan`. This is a **hard prerequisite** — the
+  Scaleway API rejects pipeline creation with
+  `400 a plan must be subscribed before creating a pipeline` when no plan
+  is active. The pipeline has an explicit `depends_on` the plan resource.
+  See [Edge Services plan subscription](#edge-services-plan-subscription).
 - **Bucket**: private, website configuration enabled (`index.html`).
   Bucket policy (Scaleway format `2023-04-17`) grants public `s3:GetObject`
   on objects only (`Principal: "*"`), plus specific documented admin actions
@@ -62,6 +76,77 @@ https://mistral-review.com
   - A **pre-existing, private** Object Storage bucket dedicated to Terraform
     state (separate from the site bucket). See [State bootstrap](#state-bootstrap).
 - IAM permissions (see [IAM scope](#iam-scope)).
+
+## Edge Services plan subscription
+
+Scaleway Edge Services requires an active plan subscription on the project
+before any pipeline can be created. Without one, the API returns:
+
+```
+400 a plan must be subscribed before creating a pipeline
+```
+
+This stack manages the subscription natively via the
+`scaleway_edge_services_plan` resource (introduced in provider v2.70.0):
+
+```hcl
+resource "scaleway_edge_services_plan" "main" {
+  name       = var.edge_services_plan_name  # default: "starter"
+  project_id = var.project_id != "" ? var.project_id : null
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+```
+
+The pipeline resource declares an explicit `depends_on` the plan, so
+OpenTofu always creates the subscription before attempting pipeline
+creation.
+
+### Cost scope
+
+The default plan is **`starter`** — the lowest-cost Edge Services tier:
+
+| Plan | Pipelines | Egress cache data | WAF requests | Add-ons |
+|---|---|---|---|---|
+| `starter` (default) | fixed quota | fixed quota | **none included** | none |
+| `professional` | higher quota | higher quota | included | optional |
+| `advanced` | custom | custom | custom | optional |
+
+The starter tier includes **no WAF requests** and this configuration
+**does not purchase any add-ons** (no extra pipelines, no extra cache data,
+no WAF request packs). Billing is pro-rata monthly. See the
+[official pricing page](https://www.scaleway.com/en/docs/edge-services/reference-content/pricing/)
+for current rates and quotas.
+
+To use a different plan, set `edge_services_plan_name` in
+`terraform.tfvars` or via `TF_VAR_edge_services_plan_name`.
+
+### Guard against overwriting existing plans
+
+The plan resource is **declarative**: if a *different* plan is already
+active on the project (e.g. subscribed manually via the console), applying
+this configuration will **switch** the project to
+`var.edge_services_plan_name`. To adopt an existing subscription instead of
+changing it, import it into state first:
+
+```bash
+tofu import scaleway_edge_services_plan.main <project_id>/<plan_name>
+# e.g. tofu import scaleway_edge_services_plan.main 11111111-1111-1111-1111-111111111111/starter
+```
+
+Additional guards:
+
+- **`prevent_destroy = true`** — the plan resource cannot be destroyed
+  (which would cancel the subscription) without explicitly removing the
+  lifecycle rule first.
+- **Non-empty validation** — `edge_services_plan_name` must be a non-empty
+  string; an empty value fails at plan time with a clear error.
+- **Known issue (#4098)**: plans with zero pipelines can be auto-canceled
+  by Scaleway after a period of inactivity, causing identity drift. Fixed
+  in provider v2.84.0 — the version constraint (`>= 2.70.0`) and lockfile
+  (v2.96.0) both satisfy this.
 
 ## Credentials
 
@@ -158,7 +243,7 @@ permission sets scoped to the target project:
 | Permission set | Purpose |
 |---|---|
 | `ObjectStorageFullAccess` | Create/configure the site bucket, website config, bucket policy |
-| `EdgeServicesFullAccess` | Create pipeline and all stages (DNS, TLS, cache, backend, head) |
+| `EdgeServicesFullAccess` | Subscribe the project to an Edge Services plan; create pipeline and all stages (DNS, TLS, cache, backend, head) |
 | `DomainFullAccess` (or `DomainDNSFullAccess`) | Read the existing DNS zone, create/update the apex ALIAS record |
 
 No permission on the Scaleway IAM API is required: the admin principal is
@@ -213,6 +298,7 @@ controlled by IAM alone:
 | `s3:GetBucketPolicy` | Policy management is IAM-scoped, not subject to bucket policy implicit deny |
 | `s3:PutBucketPolicy` | Same — otherwise no one could ever fix a broken policy |
 | `s3:DeleteBucketPolicy` | Same |
+| `s3:DeleteBucket` | **Not in the documented supported bucket actions list.** Bucket deletion is an IAM-only permission (`ObjectStorageBucketsDelete`). Including it causes `400 MalformedPolicy: Policy has invalid action` on `PutBucketPolicy`. |
 
 The bucket policy in `main.tf` therefore includes three statements:
 
@@ -226,7 +312,7 @@ The bucket policy in `main.tf` therefore includes three statements:
    (`s3:ListBucket`, `s3:GetBucketLocation`, `s3:GetBucketAcl`,
    `s3:GetBucketWebsite`, `s3:PutBucketWebsite`, `s3:DeleteBucketWebsite`,
    `s3:GetBucketVersioning`, `s3:PutBucketVersioning`, `s3:GetBucketTagging`,
-   `s3:PutBucketTagging`, `s3:DeleteBucket`) on the bucket resource for the
+   `s3:PutBucketTagging`) on the bucket resource for the
    IAM application identified by `var.application_id`, as
    `{ "SCW": "application_id:<UUID>" }`.
 
@@ -284,6 +370,8 @@ are **not** coverable by bucket policies and must come from IAM:
 
 - **Bucket creation** (`s3:CreateBucket`) — the bucket must exist before a
   policy can attach to it
+- **Bucket deletion** (`s3:DeleteBucket`) — not in the supported bucket
+  policy actions list; governed by IAM `ObjectStorageBucketsDelete` alone
 - **Bucket policy management** (`s3:GetBucketPolicy`, `s3:PutBucketPolicy`,
   `s3:DeleteBucketPolicy`) — these are IAM-scoped and not subject to the
   bucket policy's implicit deny
@@ -326,6 +414,7 @@ policy statements described above.
 | Output | Description |
 |---|---|
 | `site_bucket` | Name of the site bucket |
+| `edge_services_plan_name` | Name of the Edge Services plan the project is subscribed to |
 | `pipeline_id` | Edge Services pipeline ID (UUID format) |
 | `site_url` | Public HTTPS URL (`https://mistral-review.com`) |
 | `pipeline_default_fqdn` | Default FQDN of the pipeline (ALIAS target) |
@@ -336,12 +425,12 @@ policy statements described above.
 
 | File | Purpose |
 |---|---|
-| `versions.tf` | OpenTofu + provider version constraints |
+| `versions.tf` | OpenTofu + provider version constraints (`>= 2.70.0` for `scaleway_edge_services_plan`) |
 | `providers.tf` | Scaleway provider configuration |
 | `backend.tf` | S3 remote state (partial config, `use_lockfile`) |
 | `variables.tf` | Input variables (`application_id` is REQUIRED/fail-closed, all others have defaults) |
-| `main.tf` | Admin principal (from `var.application_id`), bucket, bucket policy, pipeline, and all Edge Services stages |
+| `main.tf` | Admin principal (from `var.application_id`), bucket, bucket policy, Edge Services plan subscription, pipeline, and all Edge Services stages |
 | `dns.tf` | DNS zone data source + apex ALIAS record (with `default_fqdn` precondition) |
 | `outputs.tf` | Stack outputs |
-| `tests/infra.tftest.hcl` | Offline tests with mocked provider (8 test runs incl. missing/malformed `application_id` rejection and exact policy principal) |
+| `tests/infra.tftest.hcl` | Offline tests with mocked provider (incl. missing/malformed `application_id` rejection, exact policy principal, `s3:DeleteBucket` absence regression guard, Edge Services plan validation) |
 | `terraform.tfvars.example` | Example variable values |
