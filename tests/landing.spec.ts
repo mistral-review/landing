@@ -98,7 +98,7 @@ test.describe('landing page', () => {
 
 	test('lists the setup, update, doctor and uninstall commands', async ({ page }) => {
 		await page.goto(LANDING);
-		for (const name of ['setup', 'update', 'doctor', 'uninstall'] as const) {
+		for (const name of ['update', 'doctor', 'uninstall'] as const) {
 			const group = page.getByRole('group', { name: `${name} command`, exact: true });
 			await expect(group).toBeVisible();
 			await expect(group.locator('code')).toHaveText(cli.commands[name]);
@@ -107,13 +107,16 @@ test.describe('landing page', () => {
 		await expect(
 			page.getByRole('group', { name: 'update command', exact: true }).locator('code')
 		).toHaveText('mistral-review update --release-version X.Y.Z');
-		// The second setup command keeps its own accessible name.
-		await expect(
-			page.getByRole('group', { name: 'first setup command', exact: true }).locator('code')
-		).toHaveText(cli.commands.setup);
-		// The terminal mode of setup is presented alongside the default web wizard.
+		// Both explicit setup modes are presented with their centralized commands.
 		await expect(
 			page.getByRole('group', { name: 'setup terminal command', exact: true }).locator('code')
+		).toHaveText(cli.commands.setupUiTerminal);
+		await expect(
+			page.getByRole('group', { name: 'setup web command', exact: true }).locator('code')
+		).toHaveText(cli.commands.setupUiWeb);
+		// The first setup step uses the terminal mode recommended on v0.1.0.
+		await expect(
+			page.getByRole('group', { name: 'first setup command', exact: true }).locator('code')
 		).toHaveText(cli.commands.setupUiTerminal);
 	});
 
@@ -224,13 +227,19 @@ test.describe('landing page', () => {
 		page
 	}) => {
 		await page.goto(LANDING);
-		// Both modes are explicit before starting (cli#9): web wizard (default)
-		// and terminal, presented with equal visibility.
+		// Both modes are explicit before starting (cli#9): web wizard and
+		// terminal, presented with equal visibility using centralized commands.
 		await expect(page.getByRole('heading', { name: 'Two ways to run setup' })).toBeVisible();
-		const web = page.getByRole('group', { name: 'setup command', exact: true });
-		await expect(web.locator('code')).toHaveText(cli.commands.setup);
+		const web = page.getByRole('group', { name: 'setup web command', exact: true });
+		await expect(web.locator('code')).toHaveText(cli.commands.setupUiWeb);
 		const terminal = page.getByRole('group', { name: 'setup terminal command', exact: true });
 		await expect(terminal.locator('code')).toHaveText(cli.commands.setupUiTerminal);
+		// The bare `mistral-review setup` shortcut is mentioned as defaulting to web.
+		await expect(page.getByText(/shortcut that defaults to the web wizard/i)).toBeVisible();
+		// On v0.1.0 the terminal mode is recommended: the web wizard has a
+		// known form-submission issue (cli#6).
+		await expect(page.getByText(/prefer the terminal mode/i)).toBeVisible();
+		await expect(page.getByText(/forbidden: invalid origin or token/i)).toBeVisible();
 		// The terminal mode still opens the browser for the GitHub callback:
 		// the explanation says so explicitly.
 		await expect(
@@ -255,8 +264,6 @@ test.describe('landing page', () => {
 		// Runtime credentials are explained separately: the worker uses the
 		// GitHub App secrets in the Studio Secrets Manager, not the key.
 		await expect(page.getByText(/At runtime, neither is used/i)).toBeVisible();
-		// The key can be revoked after setup without affecting reviews.
-		await expect(page.getByText(/revoke it once setup is done/i)).toBeVisible();
 		// A verified link to create the key in the Mistral Console.
 		await expect(
 			page.getByRole('link', { name: 'Mistral Console', exact: true }).first()
@@ -266,8 +273,20 @@ test.describe('landing page', () => {
 		await expect(page.locator('input[name*="key" i]')).toHaveCount(0);
 		await expect(page.locator('textarea[name*="key" i]')).toHaveCount(0);
 		await expect(page.locator('form')).toHaveCount(0);
-		// The "never paste a key" warning is visible.
+		// The "never paste a key" warning is visible, with safe handling
+		// guidance: hidden input to keep the key out of shell history, and
+		// session cleanup commands that do not contain the key value.
 		await expect(page.getByText(/Never paste a key into this site/i)).toBeVisible();
+		await expect(page.getByText(/hidden input so the key value is not saved/i)).toBeVisible();
+		await expect(page.getByText(/unset MISTRAL_API_KEY/i)).toBeVisible();
+		// No raw-key command lines: no export with a key literal placeholder.
+		await expect(page.getByText(/export MISTRAL_API_KEY=/i)).toHaveCount(0);
+		await expect(page.getByText(/\$env:MISTRAL_API_KEY=/i)).toHaveCount(0);
+		// No unverified claims: no hidden prompt promise, no safe-resume
+		// guarantee, no verified revocation promise.
+		await expect(page.getByText(/hidden prompt/i)).toHaveCount(0);
+		await expect(page.getByText(/resume safely/i)).toHaveCount(0);
+		await expect(page.getByText(/revoke it once setup is done/i)).toHaveCount(0);
 	});
 
 	test('announces the Apache-2.0 code license and keeps the font licenses distinct', async ({
@@ -382,12 +401,12 @@ test.describe('landing page', () => {
 		const isWebKit = testInfo.project.name.includes('webkit');
 		if (!isWebKit) await context.grantPermissions(['clipboard-read', 'clipboard-write']);
 		await page.goto(LANDING);
-		const group = page.getByRole('group', { name: 'setup command', exact: true });
-		await group.getByRole('button', { name: 'Copy setup command' }).click();
+		const group = page.getByRole('group', { name: 'setup terminal command', exact: true });
+		await group.getByRole('button', { name: 'Copy setup terminal command' }).click();
 		await expect(group.getByText('Copied to clipboard.')).toBeVisible();
 		if (!isWebKit) {
 			const clipboardText = await page.evaluate(() => navigator.clipboard.readText());
-			expect(clipboardText).toBe(cli.commands.setup);
+			expect(clipboardText).toBe(cli.commands.setupUiTerminal);
 		}
 		// The install scripts copy too, from the static /landing/ site.
 		for (const [name, command] of [
@@ -414,11 +433,11 @@ test.describe('landing page', () => {
 			});
 		});
 		await page.goto(LANDING);
-		const group = page.getByRole('group', { name: 'setup command', exact: true });
-		await group.getByRole('button', { name: 'Copy setup command' }).click();
+		const group = page.getByRole('group', { name: 'setup terminal command', exact: true });
+		await group.getByRole('button', { name: 'Copy setup terminal command' }).click();
 		await expect(group.getByText(/Clipboard unavailable/)).toBeVisible();
 		const selectedText = await page.evaluate(() => window.getSelection()?.toString() ?? '');
-		expect(selectedText).toBe(cli.commands.setup);
+		expect(selectedText).toBe(cli.commands.setupUiTerminal);
 	});
 
 	test('is keyboard navigable with a visible focus indicator', async ({ page }, testInfo) => {
@@ -573,10 +592,13 @@ test.describe('landing page', () => {
 			await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();
 			await expect(page.getByRole('button', { name: 'Menu' })).toBeHidden();
 			// Copy buttons need JavaScript; the command text stays readable.
-			await expect(page.getByRole('button', { name: 'Copy setup command' })).toBeHidden();
+			await expect(page.getByRole('button', { name: 'Copy setup terminal command' })).toBeHidden();
 			await expect(
-				page.getByRole('group', { name: 'setup command', exact: true }).locator('code')
-			).toHaveText(cli.commands.setup);
+				page.getByRole('group', { name: 'setup terminal command', exact: true }).locator('code')
+			).toHaveText(cli.commands.setupUiTerminal);
+			await expect(
+				page.getByRole('group', { name: 'setup web command', exact: true }).locator('code')
+			).toHaveText(cli.commands.setupUiWeb);
 			// The hero install commands are readable without JavaScript too.
 			await expect(
 				page
@@ -588,10 +610,6 @@ test.describe('landing page', () => {
 					.getByRole('group', { name: 'install Windows PowerShell command', exact: true })
 					.locator('code')
 			).toHaveText(cli.commands.installPowerShell);
-			// The terminal setup mode is readable without JavaScript too.
-			await expect(
-				page.getByRole('group', { name: 'setup terminal command', exact: true }).locator('code')
-			).toHaveText(cli.commands.setupUiTerminal);
 			// The FAQ toggles natively.
 			await page.getByText('Is this a Mistral product?').click();
 			await expect(page.getByText(/No\. It is an independent project/)).toBeVisible();
