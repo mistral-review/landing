@@ -30,3 +30,16 @@ design/
 # Vite
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
+
+# OpenTofu / Terraform
+# Lockfile is committed (dependency reproducibility); everything else local is ignored.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!.tfvars.example
+!terraform.tfvars.example
+crash.log
+crash.*.log
+*.tfplan
+.terraform.lock.hcl.d/

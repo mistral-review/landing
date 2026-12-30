@@ -1,0 +1,16 @@
+# Copy this file to terraform.tfvars and adjust values.
+# terraform.tfvars is git-ignored; never commit real values.
+
+# Required: globally unique name for the site bucket.
+site_bucket_name = "mistral-review-landing-site"
+
+# Optional overrides (defaults shown):
+# region                = "fr-par"
+# zone                  = "fr-par-1"
+# project_id            = ""              # falls back to SCW_DEFAULT_PROJECT_ID
+# domain_name           = "mistral-review.com"
+# domain_zone_subdomain = ""              # empty = apex zone
+# pipeline_name         = "mistral-review-landing"
+# cache_fallback_ttl    = 3600
+# index_document        = "index.html"
+# error_document        = "404.html"
