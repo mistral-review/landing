@@ -40,4 +40,16 @@ resource "scaleway_domain_record" "apex_alias" {
 
   # The ALIAS target must exist before the record can be created.
   depends_on = [scaleway_edge_services_head_stage.main]
+
+  lifecycle {
+    # Guard against an empty default_fqdn: format("%s.", trimsuffix("", "."))
+    # would produce "." — a root-label record that is invalid as an ALIAS
+    # target. The DNS stage default_fqdn is computed by the Scaleway API
+    # after the pipeline is activated; if it is still empty at plan time,
+    # the pipeline may not be fully provisioned.
+    precondition {
+      condition     = scaleway_edge_services_dns_stage.main.default_fqdn != ""
+      error_message = "Edge Services DNS stage default_fqdn is empty — the pipeline may not be fully provisioned yet. Ensure the head stage is active and the DNS stage has been created before managing the apex ALIAS record."
+    }
+  }
 }

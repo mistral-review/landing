@@ -16,6 +16,16 @@ mock_provider "scaleway" {
     }
   }
 
+  mock_data "scaleway_iam_api_key" {
+    defaults = {
+      application_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+      user_id        = ""
+      created_at     = "2026-01-01T00:00:00Z"
+      updated_at     = "2026-01-01T00:00:00Z"
+      editable       = true
+    }
+  }
+
   mock_resource "scaleway_object_bucket" {
     defaults = {
       id         = "fr-par/mistral-review-landing"
@@ -90,6 +100,7 @@ mock_provider "scaleway" {
 # Test 1: all variables have valid defaults and the plan succeeds.
 # No variables are passed — every variable must have a usable default so
 # the CI workflow can run tofu plan/apply without a tfvars file.
+# With no access_key, the bucket policy has only the public-read statement.
 # ---------------------------------------------------------------------------
 
 run "validate_full_plan" {
@@ -195,16 +206,16 @@ run "validate_full_plan" {
 }
 
 # ---------------------------------------------------------------------------
-# Test 2: bucket policy has both public-read and project-admin statements
-# (2023-04-17 implicit deny requires explicit admin allow to avoid lockout).
+# Test 2: bucket policy with NO access_key — only the public-read statement.
+# The admin principal statements are omitted (try() returns "").
 # ---------------------------------------------------------------------------
 
-run "verify_bucket_policy" {
+run "bucket_policy_no_access_key" {
   command = plan
 
   assert {
-    condition     = length(jsondecode(scaleway_object_bucket_policy.site.policy).Statement) == 2
-    error_message = "Bucket policy must have exactly 2 statements (public read + project admin)."
+    condition     = length(jsondecode(scaleway_object_bucket_policy.site.policy).Statement) == 1
+    error_message = "Without access_key, bucket policy must have only 1 statement (public read)."
   }
 
   assert {
@@ -214,7 +225,7 @@ run "verify_bucket_policy" {
 
   assert {
     condition     = jsondecode(scaleway_object_bucket_policy.site.policy).Statement[0].Principal == "*"
-    error_message = "First statement must grant public read (Principal: *)."
+    error_message = "Public read statement must use Principal: * (anonymous/everyone)."
   }
 
   assert {
@@ -223,13 +234,90 @@ run "verify_bucket_policy" {
   }
 
   assert {
-    condition     = jsondecode(scaleway_object_bucket_policy.site.policy).Statement[1].Action == ["s3:*"]
-    error_message = "Project admin statement must allow s3:* to prevent IAM lockout."
+    condition     = jsondecode(scaleway_object_bucket_policy.site.policy).Statement[0].Resource == ["mistral-review-landing/*"]
+    error_message = "Public read must apply to objects only (bucket/*), not the bucket itself."
   }
 }
 
 # ---------------------------------------------------------------------------
-# Test 3: outputs are correctly wired
+# Test 3: bucket policy WITH access_key — admin statements use the looked-up
+# application_id principal (NOT project_id:), with specific non-broad actions.
+# ---------------------------------------------------------------------------
+
+run "bucket_policy_with_access_key" {
+  command = plan
+
+  variables {
+    access_key = "SCWABCDEFGHIJKLMNOPQ"
+  }
+
+  assert {
+    condition     = length(jsondecode(scaleway_object_bucket_policy.site.policy).Statement) == 3
+    error_message = "With access_key, bucket policy must have 3 statements (public read + admin bucket + admin objects)."
+  }
+
+  # Statement 0: public read (unchanged)
+  assert {
+    condition     = jsondecode(scaleway_object_bucket_policy.site.policy).Statement[0].Principal == "*"
+    error_message = "Statement 0 must be the public read statement."
+  }
+
+  # Statement 1: admin bucket-level actions
+  assert {
+    condition     = jsondecode(scaleway_object_bucket_policy.site.policy).Statement[1].Principal.SCW == "application_id:aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+    error_message = "Admin principal must use application_id: format (from scaleway_iam_api_key data source), NOT project_id:."
+  }
+
+  assert {
+    condition     = jsondecode(scaleway_object_bucket_policy.site.policy).Statement[1].Resource == ["mistral-review-landing"]
+    error_message = "Admin bucket statement must target the bucket itself."
+  }
+
+  # Verify no broad s3:* action is used
+  assert {
+    condition     = !contains(jsondecode(scaleway_object_bucket_policy.site.policy).Statement[1].Action, "s3:*")
+    error_message = "Admin bucket statement must NOT use broad s3:* action."
+  }
+
+  assert {
+    condition     = contains(jsondecode(scaleway_object_bucket_policy.site.policy).Statement[1].Action, "s3:ListBucket")
+    error_message = "Admin bucket statement must include s3:ListBucket for provider/CI operations."
+  }
+
+  assert {
+    condition     = contains(jsondecode(scaleway_object_bucket_policy.site.policy).Statement[1].Action, "s3:PutBucketPolicy")
+    error_message = "Admin bucket statement must include s3:PutBucketPolicy for policy management."
+  }
+
+  # Statement 2: admin object-level actions
+  assert {
+    condition     = jsondecode(scaleway_object_bucket_policy.site.policy).Statement[2].Principal.SCW == "application_id:aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+    error_message = "Admin objects statement must use the same application_id principal."
+  }
+
+  assert {
+    condition     = jsondecode(scaleway_object_bucket_policy.site.policy).Statement[2].Resource == ["mistral-review-landing/*"]
+    error_message = "Admin objects statement must target bucket objects (bucket/*)."
+  }
+
+  assert {
+    condition     = !contains(jsondecode(scaleway_object_bucket_policy.site.policy).Statement[2].Action, "s3:*")
+    error_message = "Admin objects statement must NOT use broad s3:* action."
+  }
+
+  assert {
+    condition     = contains(jsondecode(scaleway_object_bucket_policy.site.policy).Statement[2].Action, "s3:PutObject")
+    error_message = "Admin objects statement must include s3:PutObject for CI file sync."
+  }
+
+  assert {
+    condition     = contains(jsondecode(scaleway_object_bucket_policy.site.policy).Statement[2].Action, "s3:DeleteObject")
+    error_message = "Admin objects statement must include s3:DeleteObject for CI cleanup."
+  }
+}
+
+# ---------------------------------------------------------------------------
+# Test 4: outputs are correctly wired
 # ---------------------------------------------------------------------------
 
 run "verify_outputs" {
@@ -252,7 +340,7 @@ run "verify_outputs" {
 }
 
 # ---------------------------------------------------------------------------
-# Test 4: custom domain name propagates correctly (apex only, no www)
+# Test 5: custom domain name propagates correctly (apex only, no www)
 # ---------------------------------------------------------------------------
 
 run "custom_domain" {
@@ -279,7 +367,7 @@ run "custom_domain" {
 }
 
 # ---------------------------------------------------------------------------
-# Test 5: custom error document is wired when explicitly set
+# Test 6: custom error document is wired when explicitly set
 # ---------------------------------------------------------------------------
 
 run "custom_error_document" {

@@ -16,6 +16,29 @@ variable "project_id" {
   default     = ""
 }
 
+variable "access_key" {
+  description = <<-EOT
+    Scaleway access key (the public identifier, NOT the secret key) used to
+    look up the current IAM principal via the scaleway_iam_api_key data
+    source. The looked-up user_id or application_id is used as the admin
+    principal in the bucket policy, which is required to avoid implicit-deny
+    lockout with Version 2023-04-17 policies.
+
+    Set via TF_VAR_access_key from the SCW_ACCESS_KEY environment variable,
+    or directly in terraform.tfvars. The access key is not sensitive (it is
+    the public half of the credential pair); the secret key is never read,
+    stored, or output by this configuration.
+
+    When empty, no admin statement is added to the bucket policy. In that
+    case the IAM principal running OpenTofu is implicitly denied all S3
+    actions except s3:GetObject (granted to Principal "*"), and only the
+    Organization owner retains inherent bucket policy edit rights.
+  EOT
+  type        = string
+  default     = ""
+  sensitive   = false
+}
+
 variable "site_bucket_name" {
   description = "Name of the Object Storage bucket that will host the static site files. Must be globally unique across all Scaleway Object Storage. Defaults to a deterministic name derived from the project; override if already taken."
   type        = string

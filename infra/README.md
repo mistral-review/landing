@@ -36,9 +36,10 @@ https://mistral-review.com
 ```
 
 - **Bucket**: private, website configuration enabled (`index.html`).
-  Bucket policy (Scaleway format `2023-04-17`) has two statements:
-  public `s3:GetObject` on objects only, plus full `s3:*` for the owning
-  project (required to avoid implicit-deny IAM lockout — see below).
+  Bucket policy (Scaleway format `2023-04-17`) grants public `s3:GetObject`
+  on objects only (`Principal: "*"`), plus specific admin actions for the
+  current IAM principal (looked up via `scaleway_iam_api_key`) when
+  `access_key` is set — required to avoid implicit-deny IAM lockout.
 - **Pipeline chain**: DNS stage → TLS stage (managed Let's Encrypt cert) →
   Cache stage (fallback TTL 3600s) → Backend stage (S3 website origin).
   Only the apex FQDN is attached to the DNS stage — no `www` subdomain.
@@ -77,6 +78,13 @@ export AWS_SECRET_ACCESS_KEY="$SCW_SECRET_KEY"
 ```
 
 Never commit credentials. `terraform.tfvars` is git-ignored.
+
+**Bucket policy admin principal**: set `TF_VAR_access_key="$SCW_ACCESS_KEY"`
+(or `access_key` in `terraform.tfvars`) so the `scaleway_iam_api_key` data
+source can look up the current IAM principal (`user_id` or `application_id`)
+for the bucket policy admin statements. Without it, the IAM principal is
+locked out of all non-`GetObject` S3 actions by the 2023-04-17 implicit-deny
+model. See [Bucket policy and implicit-deny lockout](#bucket-policy-and-implicit-deny-lockout-2023-04-17).
 
 ## Setup
 
@@ -148,23 +156,76 @@ read/write on the state bucket prefix only, no access to other buckets.
 ### Bucket policy and implicit-deny lockout (2023-04-17)
 
 Scaleway Object Storage bucket policies with `Version: "2023-04-17"` use an
-**implicit-deny** model: any action not explicitly allowed by the bucket
-policy is denied for **all** principals — including the IAM user/application
-running OpenTofu — even if that principal has broad IAM permission sets.
-The only exception is the Organization owner.
+**implicit-deny** model. Per the [official documentation](https://www.scaleway.com/en/docs/object-storage/access-control/bucket-policies/):
 
-The bucket policy in `main.tf` therefore includes two statements:
+> "With the 2023-04-17 version, only actions explicitly allowed by the
+> bucket policy are permitted, if the principal is also allowed by an IAM
+> policy. Deny statements are therefore useless."
+
+Any action not explicitly allowed by the bucket policy is denied for **all**
+principals — including the IAM user/application running OpenTofu — even if
+that principal has broad IAM permission sets. The only exception is the
+Organization owner, who retains inherent rights to create and edit bucket
+policies.
+
+**Supported Principal formats** (per the same official doc):
+
+| Format | Meaning |
+|---|---|
+| `{ "SCW": "user_id:<USER_ID>" }` | A specific IAM user |
+| `{ "SCW": "application_id:<APPLICATION_ID>" }` | A specific IAM application |
+| `{ "SCW": ["user_id:...", "application_id:..."] }` | Multiple principals |
+| `"*"` | Everyone (anonymous + authenticated) |
+
+> **Note:** `project_id:<PROJECT_ID>` is **not** a documented Principal
+> format for 2023-04-17 policies. It appears only in the deprecated
+> 2012-10-17 examples in the provider documentation.
+
+The bucket policy in `main.tf` therefore includes:
 
 1. **`AllowPublicReadObjects`** — `s3:GetObject` on `bucket/*` for
    `Principal: "*"`. This is the minimum needed for the S3 website endpoint
-   to serve files publicly. No `ListBucket`, no writes.
-2. **`AllowProjectAdmin`** — `s3:*` on the bucket and `bucket/*` for
-   `project_id:<project-id>`. This prevents the IAM principal running
-   OpenTofu (and the CI file-sync workflow) from being locked out of
-   `ListBucket`, `PutObject`, `DeleteObject`, `PutBucketPolicy`,
-   `GetBucketWebsite`, etc. Without this statement, the first `apply`
-   would succeed but all subsequent applies and file syncs would fail
-   with `AccessDenied`.
+   to serve files publicly. Anonymous principals can read objects but
+   **cannot** list the bucket (`s3:ListBucket` is not granted to `*`) and
+   cannot write or delete anything.
+
+2. **`AllowAdminPrincipalBucket`** + **`AllowAdminPrincipalObjects`** —
+   specific S3 actions (NOT `s3:*`) for the current IAM principal, looked
+   up via the `scaleway_iam_api_key` data source. Only included when
+   `var.access_key` is set. Without these statements, the IAM principal
+   running OpenTofu would be locked out of `ListBucket`, `PutObject`,
+   `PutBucketPolicy`, `GetBucketWebsite`, etc., and only the Organization
+   owner could recover access.
+
+#### Setting the access key
+
+The `scaleway_iam_api_key` data source requires the `access_key` (the
+public identifier, **not** the secret key) to look up whether the current
+credential belongs to a `user_id` or an `application_id`. The data source
+schema deletes `secret_key` entirely — no secret is read, stored in state,
+or output.
+
+```bash
+# Option A: environment variable (CI recommended)
+export TF_VAR_access_key="$SCW_ACCESS_KEY"
+
+# Option B: terraform.tfvars (local development)
+# access_key = "SCW..."
+```
+
+In the CI workflow (`.github/workflows/deploy-scaleway.yml`), add:
+```yaml
+env:
+  TF_VAR_access_key: ${{ secrets.SCW_ACCESS_KEY }}
+```
+
+**When `access_key` is empty** (the default), the bucket policy contains
+only the public-read statement. The IAM principal running OpenTofu is then
+implicitly denied all S3 actions except `s3:GetObject`. The first `apply`
+would succeed (creating the bucket policy requires `PutBucketPolicy` which
+is allowed before the policy exists), but all subsequent applies and CI
+file syncs would fail with `AccessDenied`. Only the Organization owner
+could recover by editing the bucket policy manually.
 
 ## Cutover constraints
 

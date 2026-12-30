@@ -1,4 +1,39 @@
 # ============================================================================
+# Current IAM principal — looked up via the scaleway_iam_api_key data source
+# ============================================================================
+#
+# The official Scaleway bucket policy documentation
+# (https://www.scaleway.com/en/docs/object-storage/access-control/bucket-policies/)
+# states that the only supported Principal formats for Version 2023-04-17 are:
+#   { "SCW": "user_id:<USER_ID>" }
+#   { "SCW": "application_id:<APPLICATION_ID>" }
+#   "*" (everyone / anonymous)
+# The "project_id:" prefix appears only in the deprecated 2012-10-17 examples
+# and is NOT a documented principal for 2023-04-17 policies.
+#
+# We look up the current API key to determine whether it belongs to a user
+# or an application, then use the matching principal format. The access_key
+# is the public identifier (not the secret key); the data source schema
+# deletes secret_key entirely, so no secret is read, stored, or output.
+
+data "scaleway_iam_api_key" "current" {
+  count      = var.access_key != "" ? 1 : 0
+  access_key = var.access_key
+}
+
+locals {
+  # Build the admin principal string from the looked-up API key.
+  # An API key belongs to exactly one of: a user or an application.
+  # try() returns "" when the data source is not queried (count = 0).
+  admin_principal = try(
+    data.scaleway_iam_api_key.current[0].application_id != ""
+    ? "application_id:${data.scaleway_iam_api_key.current[0].application_id}"
+    : "user_id:${data.scaleway_iam_api_key.current[0].user_id}",
+    ""
+  )
+}
+
+# ============================================================================
 # Object Storage bucket — static site origin
 # ============================================================================
 
@@ -36,19 +71,25 @@ resource "scaleway_object_bucket_website_configuration" "site" {
 # Bucket policy (Scaleway format 2023-04-17).
 #
 # IMPORTANT: with Version 2023-04-17, Scaleway Object Storage uses an
-# implicit-deny model. Any action not explicitly allowed by this policy is
-# denied for ALL principals, including the IAM user/application running
-# OpenTofu — even if that principal has broad IAM permission sets.
-# The only exception is the Organization owner.
+# implicit-deny model. Per the official documentation:
+#   "With the 2023-04-17 version, only actions explicitly allowed by the
+#    bucket policy are permitted, if the principal is also allowed by an
+#    IAM policy. Deny statements are therefore useless."
+# Any action not explicitly allowed by this policy is denied for ALL
+# principals — including the IAM user/application running OpenTofu.
+# The only exception is the Organization owner, who retains inherent
+# rights to create and edit bucket policies.
 #
-# This policy therefore has two statements:
+# This policy therefore has up to two statements:
 #   1. AllowPublicReadObjects — public s3:GetObject on objects only, the
 #      minimum needed for the S3 website endpoint to serve files.
-#   2. AllowProjectAdmin — full s3:* for the project that owns the bucket,
-#      so the IAM principal running OpenTofu (and the CI sync workflow)
-#      retains ListBucket, PutObject, DeleteObject, PutBucketPolicy, etc.
-#      Without this statement the first apply would lock out all subsequent
-#      applies and file syncs.
+#      Anonymous principals can read objects but cannot list the bucket
+#      or write/delete anything.
+#   2. AllowAdminPrincipal — specific S3 actions (NOT s3:*) for the
+#      current IAM principal (looked up via scaleway_iam_api_key), so
+#      the OpenTofu provider and the CI sync workflow retain the actions
+#      they need. Only included when var.access_key is set; without it
+#      the IAM principal is locked out of all non-GetObject actions.
 resource "scaleway_object_bucket_policy" "site" {
   bucket     = scaleway_object_bucket.site.name
   project_id = var.project_id != "" ? var.project_id : null
@@ -56,27 +97,63 @@ resource "scaleway_object_bucket_policy" "site" {
   policy = jsonencode({
     Version = "2023-04-17"
     Id      = "SiteBucketPolicy"
-    Statement = [
-      {
-        Sid       = "AllowPublicReadObjects"
-        Effect    = "Allow"
-        Principal = "*"
-        Action    = ["s3:GetObject"]
-        Resource  = ["${scaleway_object_bucket.site.name}/*"]
-      },
-      {
-        Sid    = "AllowProjectAdmin"
-        Effect = "Allow"
-        Principal = {
-          SCW = "project_id:${scaleway_object_bucket.site.project_id}"
-        }
-        Action = ["s3:*"]
-        Resource = [
-          scaleway_object_bucket.site.name,
-          "${scaleway_object_bucket.site.name}/*",
-        ]
-      },
-    ]
+    Statement = concat(
+      [
+        {
+          Sid       = "AllowPublicReadObjects"
+          Effect    = "Allow"
+          Principal = "*"
+          Action    = ["s3:GetObject"]
+          Resource  = ["${scaleway_object_bucket.site.name}/*"]
+        },
+      ],
+      local.admin_principal != "" ? [
+        {
+          Sid    = "AllowAdminPrincipalBucket"
+          Effect = "Allow"
+          Principal = {
+            SCW = local.admin_principal
+          }
+          # Bucket-level actions needed by the OpenTofu provider
+          # (create/read/update/delete bucket, website config, policy,
+          # versioning, tags) and by the CI sync workflow (ListBucket).
+          Action = [
+            "s3:CreateBucket",
+            "s3:DeleteBucket",
+            "s3:ListBucket",
+            "s3:GetBucketLocation",
+            "s3:GetBucketAcl",
+            "s3:GetBucketPolicy",
+            "s3:PutBucketPolicy",
+            "s3:DeleteBucketPolicy",
+            "s3:GetBucketWebsite",
+            "s3:PutBucketWebsite",
+            "s3:DeleteBucketWebsite",
+            "s3:GetBucketVersioning",
+            "s3:PutBucketVersioning",
+            "s3:GetBucketTagging",
+            "s3:PutBucketTagging",
+          ]
+          Resource = [scaleway_object_bucket.site.name]
+        },
+        {
+          Sid    = "AllowAdminPrincipalObjects"
+          Effect = "Allow"
+          Principal = {
+            SCW = local.admin_principal
+          }
+          # Object-level actions needed by the CI sync workflow
+          # (upload new files, delete stale files) and by the provider
+          # (read objects, force_destroy cleanup).
+          Action = [
+            "s3:GetObject",
+            "s3:PutObject",
+            "s3:DeleteObject",
+          ]
+          Resource = ["${scaleway_object_bucket.site.name}/*"]
+        },
+      ] : []
+    )
   })
 }
 
