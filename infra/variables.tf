@@ -85,6 +85,47 @@ variable "pipeline_name" {
   default     = "mistral-review-landing"
 }
 
+variable "edge_services_plan_name" {
+  description = <<-EOT
+    Name of the Scaleway Edge Services pricing plan to subscribe the project
+    to. The plan subscription is a prerequisite for creating any pipeline:
+    without an active plan the API rejects pipeline creation with
+    "a plan must be subscribed before creating a pipeline".
+
+    Default is "starter" — the lowest-cost tier, which includes a fixed
+    number of pipelines and egress cache data but NO WAF requests and no
+    paid add-ons. Accepted values (validated against the provider enum):
+    "starter", "professional", "advanced".
+    See https://www.scaleway.com/en/docs/edge-services/reference-content/pricing/
+    for the current plan matrix.
+
+    IMPORTANT — existing subscriptions: this resource is declarative. If a
+    DIFFERENT plan is already active on the project (e.g. subscribed
+    manually via the console), applying this configuration will switch the
+    project to var.edge_services_plan_name. To adopt an existing
+    subscription instead of changing it, import it first:
+
+      tofu import scaleway_edge_services_plan.main <project_id>/<plan_name>
+
+    The resource uses lifecycle.precondition to fail loudly when the plan
+    name is empty, and prevent_destroy to guard against accidental
+    subscription cancellation.
+  EOT
+  type        = string
+  default     = "starter"
+  nullable    = false
+
+  validation {
+    condition     = length(trimspace(var.edge_services_plan_name)) > 0
+    error_message = "edge_services_plan_name must be a non-empty string (e.g. \"starter\", \"professional\", \"advanced\"). An empty plan name would fail at apply time with an opaque API error."
+  }
+
+  validation {
+    condition     = contains(["starter", "professional", "advanced"], var.edge_services_plan_name)
+    error_message = "edge_services_plan_name must be one of the plan names accepted by the Scaleway Edge Services API: \"starter\", \"professional\", or \"advanced\". Found: \"${var.edge_services_plan_name}\". The provider rejects any other value with 'expected name to be one of [\"starter\" \"professional\" \"advanced\"]'."
+  }
+}
+
 variable "cache_fallback_ttl" {
   description = "Default cache TTL in seconds when the origin does not send a Cache-Control header."
   type        = number

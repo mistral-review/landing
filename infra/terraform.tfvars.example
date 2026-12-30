@@ -21,6 +21,10 @@ application_id = "00000000-0000-0000-0000-000000000000"
 # domain_name           = "mistral-review.com"
 # domain_zone_subdomain = ""              # empty = apex zone
 # pipeline_name         = "mistral-review-landing"
+# edge_services_plan_name = "starter"     # lowest-cost tier, no WAF/add-ons.
+#                                           # If a different plan is already active
+#                                           # on the project, import it first:
+#                                           # tofu import scaleway_edge_services_plan.main <project_id>/<plan_name>
 # cache_fallback_ttl    = 3600
 # index_document        = "index.html"
 # error_document        = ""              # empty = no custom error page (SvelteKit build has no 404.html)

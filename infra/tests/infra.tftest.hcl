@@ -31,6 +31,12 @@ mock_provider "scaleway" {
     }
   }
 
+  mock_resource "scaleway_edge_services_plan" {
+    defaults = {
+      id = "11111111-1111-1111-1111-111111111111/starter"
+    }
+  }
+
   mock_resource "scaleway_edge_services_pipeline" {
     defaults = {
       id         = "11111111-1111-1111-1111-111111111111"
@@ -232,6 +238,61 @@ run "validate_full_plan" {
     condition     = length(scaleway_object_bucket_website_configuration.site.error_document) == 0
     error_message = "Error document should be omitted by default (no 404.html in SvelteKit build)."
   }
+
+  # Edge Services plan subscription — prerequisite for pipeline creation.
+  assert {
+    condition     = scaleway_edge_services_plan.main.name == "starter"
+    error_message = "Edge Services plan should default to the lowest-cost 'starter' tier."
+  }
+}
+
+# ---------------------------------------------------------------------------
+# Test 1b: Edge Services plan — reject empty plan name (fail-closed).
+# ---------------------------------------------------------------------------
+
+run "reject_empty_edge_services_plan_name" {
+  command = plan
+
+  variables {
+    application_id          = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+    edge_services_plan_name = ""
+  }
+
+  expect_failures = [var.edge_services_plan_name]
+}
+
+# ---------------------------------------------------------------------------
+# Test 1b-2: Edge Services plan — reject invalid plan name (fail-closed).
+# The provider only accepts "starter", "professional", "advanced".
+# ---------------------------------------------------------------------------
+
+run "reject_invalid_edge_services_plan_name" {
+  command = plan
+
+  variables {
+    application_id          = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+    edge_services_plan_name = "enterprise"
+  }
+
+  expect_failures = [var.edge_services_plan_name]
+}
+
+# ---------------------------------------------------------------------------
+# Test 1c: Edge Services plan — custom plan name propagates.
+# ---------------------------------------------------------------------------
+
+run "custom_edge_services_plan_name" {
+  command = plan
+
+  variables {
+    application_id          = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+    edge_services_plan_name = "professional"
+  }
+
+  assert {
+    condition     = scaleway_edge_services_plan.main.name == "professional"
+    error_message = "Edge Services plan name should reflect the custom variable value."
+  }
 }
 
 # ---------------------------------------------------------------------------
@@ -325,9 +386,75 @@ run "verify_bucket_policy" {
     error_message = "Admin bucket statement must include s3:PutBucketWebsite for provider website config writes."
   }
 
+  # s3:DeleteBucket is NOT in the Scaleway documented supported bucket
+  # actions list. Including it causes "400 MalformedPolicy: Policy has
+  # invalid action" on PutBucketPolicy. Bucket deletion is IAM-only.
   assert {
-    condition     = contains(jsondecode(scaleway_object_bucket_policy.site.policy).Statement[1].Action, "s3:DeleteBucket")
-    error_message = "Admin bucket statement must include s3:DeleteBucket for destroy operations."
+    condition     = !contains(jsondecode(scaleway_object_bucket_policy.site.policy).Statement[1].Action, "s3:DeleteBucket")
+    error_message = "s3:DeleteBucket is NOT a valid bucket policy action (IAM-only, not in the documented supported list). Must not appear in the policy — it causes MalformedPolicy."
+  }
+
+  # Verify every action in the admin bucket statement is in the documented
+  # supported bucket actions list (regression guard against invalid actions).
+  assert {
+    condition = alltrue([
+      for action in jsondecode(scaleway_object_bucket_policy.site.policy).Statement[1].Action :
+      contains([
+        "s3:DeleteBucketWebsite",
+        "s3:GetBucketAcl",
+        "s3:GetBucketCORS",
+        "s3:GetBucketLocation",
+        "s3:GetBucketObjectLockConfiguration",
+        "s3:GetBucketTagging",
+        "s3:GetBucketVersioning",
+        "s3:GetBucketWebsite",
+        "s3:GetEncryptionConfiguration",
+        "s3:GetLifecycleConfiguration",
+        "s3:ListBucket",
+        "s3:ListBucketMultipartUploads",
+        "s3:ListBucketVersions",
+        "s3:PutBucketAcl",
+        "s3:PutBucketCORS",
+        "s3:PutBucketObjectLockConfiguration",
+        "s3:PutBucketTagging",
+        "s3:PutBucketVersioning",
+        "s3:PutBucketWebsite",
+        "s3:PutEncryptionConfiguration",
+        "s3:PutLifecycleConfiguration",
+      ], action)
+    ])
+    error_message = "Every action in the admin bucket statement must be in the Scaleway documented supported bucket actions list."
+  }
+
+  # Verify every action in the admin objects statement is in the documented
+  # supported object actions list.
+  assert {
+    condition = alltrue([
+      for action in jsondecode(scaleway_object_bucket_policy.site.policy).Statement[2].Action :
+      contains([
+        "s3:AbortMultipartUpload",
+        "s3:DeleteObject",
+        "s3:DeleteObjectTagging",
+        "s3:DeleteObjectVersion",
+        "s3:DeleteObjectVersionTagging",
+        "s3:GetObject",
+        "s3:GetObjectAcl",
+        "s3:GetObjectLegalHold",
+        "s3:GetObjectRetention",
+        "s3:GetObjectTagging",
+        "s3:GetObjectVersion",
+        "s3:GetObjectVersionTagging",
+        "s3:ListMultipartUploadParts",
+        "s3:PutObject",
+        "s3:PutObjectAcl",
+        "s3:PutObjectLegalHold",
+        "s3:PutObjectRetention",
+        "s3:PutObjectTagging",
+        "s3:PutObjectVersionTagging",
+        "s3:RestoreObject",
+      ], action)
+    ])
+    error_message = "Every action in the admin objects statement must be in the Scaleway documented supported object actions list."
   }
 
   # Statement 2: admin object-level actions — same exact principal.

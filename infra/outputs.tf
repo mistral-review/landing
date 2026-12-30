@@ -3,6 +3,11 @@ output "site_bucket" {
   value       = scaleway_object_bucket.site.name
 }
 
+output "edge_services_plan_name" {
+  description = "Name of the Edge Services pricing plan the project is subscribed to (prerequisite for pipeline creation)."
+  value       = scaleway_edge_services_plan.main.name
+}
+
 output "pipeline_id" {
   description = "ID of the Edge Services pipeline serving the site."
   value       = scaleway_edge_services_pipeline.main.id

@@ -84,6 +84,12 @@ resource "scaleway_object_bucket_website_configuration" "site" {
 #   - s3:GetBucketPolicy       — policy management is IAM-scoped, not
 #   - s3:PutBucketPolicy         subject to bucket policy implicit deny
 #   - s3:DeleteBucketPolicy      (otherwise no one could ever fix a policy)
+#   - s3:DeleteBucket          — NOT in the documented supported bucket
+#                                 actions list; bucket deletion is an
+#                                 IAM-only permission (ObjectStorageBucketsDelete).
+#                                 Including it causes S3 PutBucketPolicy to
+#                                 fail with "400 MalformedPolicy: Policy has
+#                                 invalid action".
 #
 # This policy has three statements:
 #   1. AllowPublicReadObjects — public s3:GetObject on objects only, the
@@ -120,8 +126,14 @@ resource "scaleway_object_bucket_policy" "site" {
         # GetBucketAcl, GetBucketVersioning, GetBucketTagging), provider
         # website config management (GetBucketWebsite, PutBucketWebsite,
         # DeleteBucketWebsite), provider tagging/versioning updates
-        # (PutBucketTagging, PutBucketVersioning), CI sync listing
-        # (ListBucket), and bucket deletion on destroy (DeleteBucket).
+        # (PutBucketTagging, PutBucketVersioning), and CI sync listing
+        # (ListBucket).
+        #
+        # NOTE: s3:DeleteBucket is deliberately NOT included — it is not in
+        # the documented supported bucket actions list and causes a
+        # "MalformedPolicy: invalid action" error. Bucket deletion on
+        # destroy is governed by IAM (ObjectStorageBucketsDelete), not by
+        # the bucket policy.
         Action = [
           "s3:ListBucket",
           "s3:GetBucketLocation",
@@ -133,7 +145,6 @@ resource "scaleway_object_bucket_policy" "site" {
           "s3:PutBucketVersioning",
           "s3:GetBucketTagging",
           "s3:PutBucketTagging",
-          "s3:DeleteBucket",
         ]
         Resource = [scaleway_object_bucket.site.name]
       },
@@ -174,6 +185,41 @@ resource "scaleway_object_bucket_policy" "site" {
 }
 
 # ============================================================================
+# Edge Services plan subscription — prerequisite for any pipeline
+# ============================================================================
+#
+# The Scaleway Edge Services API rejects pipeline creation with
+# "400 a plan must be subscribed before creating a pipeline" when the
+# project has no active plan subscription. This resource subscribes the
+# project to the selected plan (default: "starter", the lowest-cost tier
+# with no WAF requests and no paid add-ons).
+#
+# Provider requirement: scaleway_edge_services_plan was introduced in
+# scaleway/scaleway v2.70.0. The canceled-plan identity drift bug (#4098)
+# was fixed in v2.84.0.
+#
+# Guard against overwriting existing plans: this resource is declarative —
+# if a different plan is already active on the project, applying will
+# switch to var.edge_services_plan_name. To adopt an existing subscription
+# instead, import it first:
+#   tofu import scaleway_edge_services_plan.main <project_id>/<plan_name>
+# prevent_destroy guards against accidental subscription cancellation.
+
+resource "scaleway_edge_services_plan" "main" {
+  name       = var.edge_services_plan_name
+  project_id = var.project_id != "" ? var.project_id : null
+
+  lifecycle {
+    prevent_destroy = true
+
+    precondition {
+      condition     = length(trimspace(var.edge_services_plan_name)) > 0
+      error_message = "edge_services_plan_name must be non-empty. The Edge Services API requires an active plan subscription before any pipeline can be created."
+    }
+  }
+}
+
+# ============================================================================
 # Edge Services pipeline — CDN + TLS + cache in front of the bucket
 # ============================================================================
 
@@ -181,6 +227,12 @@ resource "scaleway_edge_services_pipeline" "main" {
   name        = var.pipeline_name
   description = "Edge Services pipeline for the Mistral Review landing site (static Object Storage origin)."
   project_id  = var.project_id != "" ? var.project_id : null
+
+  # The plan subscription must be active before the pipeline can be created.
+  # Without this explicit dependency, OpenTofu may attempt to create the
+  # pipeline concurrently with the plan subscription, and the Scaleway API
+  # rejects it with "a plan must be subscribed before creating a pipeline".
+  depends_on = [scaleway_edge_services_plan.main]
 }
 
 # --- Backend stage: S3 origin (the site bucket) ---
