@@ -39,8 +39,23 @@ export const cli = {
 		installShell: `curl -fsSL ${links.installScriptShell} | sh`,
 		/** Install on Windows, from PowerShell and the user-space install script. */
 		installPowerShell: `irm ${links.installScriptPowerShell} | iex`,
-		/** Guided installer, run after installing the binary. */
+		/**
+		 * Guided installer, run after installing the binary. Defaults to the
+		 * web wizard (--ui web); the loopback assistant always runs for the
+		 * GitHub callback, whatever the mode (internal/cli/cli.go).
+		 */
 		setup: 'mistral-review setup',
+		/**
+		 * Setup with terminal prompts: the conversation stays in the terminal.
+		 * The browser still opens for the GitHub App registration and the
+		 * Mistral Studio secrets steps — only those need it.
+		 */
+		setupUiTerminal: 'mistral-review setup --ui terminal',
+		/**
+		 * Setup with the browser wizard (the default). Explicit flag form,
+		 * presented alongside the terminal mode so both are discoverable.
+		 */
+		setupUiWeb: 'mistral-review setup --ui web',
 		/**
 		 * Update the worker while keeping target, configuration and secrets.
 		 * The target release version is required by the CLI.
