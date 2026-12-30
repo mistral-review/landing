@@ -14,10 +14,11 @@
  *    cloud jobs;
  * 5. every job that references the `secrets` context declares the
  *    `production` GitHub environment, where those secrets are scoped;
- * 6. `TF_VAR_access_key` (the fail-closed infra variable identifying the IAM
- *    principal) is set from `secrets.SCW_ACCESS_KEY` in the `deploy-infra`
- *    job of `deploy-scaleway.yml` only; everywhere else (mocked CI tests)
- *    it must be a dummy literal, never the secrets context;
+ * 6. `TF_VAR_application_id` (the fail-closed infra variable identifying
+ *    the IAM application principal) is set from `vars.SCW_APPLICATION_ID`
+ *    in the `deploy-infra` job of `deploy-scaleway.yml` only; everywhere
+ *    else (mocked CI tests) it must be a dummy UUID literal, never the
+ *    secrets or vars context;
  * 7. ci.yml keeps the required check name "Verify (format, types, build,
  *    tests)".
  *
@@ -32,6 +33,8 @@ const WORKFLOWS_DIR = fileURLToPath(new URL('../.github/workflows/', import.meta
 const PINNED_USES = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+@[0-9a-f]{40}$/;
 const OFFLINE_JOB_ID = /^(validate|verify|build|test)/i;
 const REQUIRED_CHECK_NAME = 'Verify (format, types, build, tests)';
+const UUID_LITERAL =
+	/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
 const failures = [];
 function check(ok, message) {
@@ -134,28 +137,33 @@ for (const file of files) {
 		);
 	}
 
-	// 6. TF_VAR_access_key: real secret in deploy-infra only, dummy elsewhere.
-	// Inspect the actual env values (job-level and step-level), not substrings
-	// of the whole job: other variables may legitimately reference secrets.
+	// 6. TF_VAR_application_id: repo variable in deploy-infra only, dummy
+	// UUID literal elsewhere. Inspect the actual env values (job-level and
+	// step-level), not substrings of the whole job: other variables may
+	// legitimately reference secrets.
 	for (const [jobId, job] of Object.entries(doc.jobs)) {
 		const envs = [
 			job.env && typeof job.env === 'object' ? job.env : {},
 			...(job.steps ?? []).map((step) => (step.env && typeof step.env === 'object' ? step.env : {}))
 		];
 		const values = envs
-			.map((env) => env.TF_VAR_access_key)
+			.map((env) => env.TF_VAR_application_id)
 			.filter((value) => value !== undefined)
 			.map(String);
 		if (values.length === 0) continue;
 		if (file === 'deploy-scaleway.yml' && jobId === 'deploy-infra') {
 			check(
-				values.some((value) => value.includes('secrets.SCW_ACCESS_KEY')),
-				`job "${jobId}" sets TF_VAR_access_key from secrets.SCW_ACCESS_KEY (fail-closed infra variable)`
+				values.some((value) => value.includes('vars.SCW_APPLICATION_ID')),
+				`job "${jobId}" sets TF_VAR_application_id from vars.SCW_APPLICATION_ID (fail-closed infra variable)`
+			);
+			check(
+				values.every((value) => !value.includes('secrets.')),
+				`job "${jobId}" never maps TF_VAR_application_id from the secrets context (it is a public identifier, not a secret)`
 			);
 		} else {
 			check(
-				values.every((value) => !value.includes('secrets.')),
-				`job "${jobId}" sets TF_VAR_access_key as a dummy literal, never the secrets context (found in ${file})`
+				values.every((value) => UUID_LITERAL.test(value)),
+				`job "${jobId}" sets TF_VAR_application_id as a dummy UUID literal, never the secrets or vars context (found in ${file})`
 			);
 		}
 	}

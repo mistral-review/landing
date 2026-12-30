@@ -50,15 +50,16 @@ When verifying changes, run both test targets: `pnpm test` and
 - `.github/workflows/`: `ci.yml` (verify + offline validation, including the
   OpenTofu stack: `infra/` copied to a temp dir, then `tofu fmt -check`,
   `tofu init -backend=false`, `tofu validate`, `tofu test` with the mocked
-  provider and the dummy `TF_VAR_access_key=SCWDummyAccessKeyForOfflineTests`
-  — no cloud contact, never real credentials), `deploy-pages.yml` (Pages
-  fallback), `deploy-scaleway.yml` (production, gated; the deploy-infra job
-  preflights nonempty credentials and maps `TF_VAR_access_key` from
-  `secrets.SCW_ACCESS_KEY` — this job only — for the fail-closed infra
-  variable; the invalidate step waits for the purge to complete and the
-  smoke step retries with backoff to cover DNS/TLS propagation on first
-  deploy). See the README "Production deployment (Scaleway)" section for
-  the setup (environment `production`, repository variables) and the pipeline.
+  provider and the dummy `TF_VAR_application_id=00000000-0000-0000-0000-000000000000`
+  — no cloud contact, never real identifiers or credentials), `deploy-pages.yml`
+  (Pages fallback), `deploy-scaleway.yml` (production, gated; the deploy-infra
+  job preflights nonempty credentials and a valid UUID, and maps
+  `TF_VAR_application_id` from the `SCW_APPLICATION_ID` repository variable —
+  this job only — for the fail-closed infra variable; the invalidate step waits
+  for the purge to complete and the smoke step retries with backoff to cover
+  DNS/TLS propagation on first deploy). See the README "Production deployment
+  (Scaleway)" section for the setup (environment `production`, repository
+  variables) and the pipeline.
 - `infra/`: OpenTofu stack managed by a parallel workstream — do not edit,
   format or stage it.
 
@@ -77,11 +78,14 @@ When verifying changes, run both test targets: `pnpm test` and
   top-level permissions read-only, and never reference the `secrets`
   context in build/validate jobs — secrets are scoped to the `production`
   GitHub environment and only the cloud jobs (deploy-infra, upload,
-  invalidate) declare it. `TF_VAR_access_key` (the fail-closed infra
-  variable that identifies the IAM principal for the bucket policy) is
-  mapped from `secrets.SCW_ACCESS_KEY` in the `deploy-infra` job only;
-  everywhere else (mocked CI tests) it is a dummy literal, never a real
-  credential. Deploy workflows are `workflow_dispatch`-only
+  invalidate) declare it. `TF_VAR_application_id` (the fail-closed infra
+  variable that identifies the IAM application principal for the bucket
+  policy) is mapped from the `SCW_APPLICATION_ID` repository variable in
+  the `deploy-infra` job only — it is a public identifier, never a secret;
+  everywhere else (mocked CI tests) it is a dummy UUID literal, never a
+  real identifier. The `SCW_ACCESS_KEY`/`SCW_SECRET_KEY` secrets
+  authenticate the Scaleway provider and the S3 state backend only. Deploy
+  workflows are `workflow_dispatch`-only
   with main-ref and confirmation-word validation. Run
   `pnpm validate:workflows` after editing any workflow; CI enforces the
   same rules offline.

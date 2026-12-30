@@ -1,13 +1,14 @@
 # Copy this file to terraform.tfvars and adjust values.
 # terraform.tfvars is git-ignored; never commit real values.
 
-# REQUIRED: Scaleway access key (public identifier, NOT the secret key).
-# Used by the scaleway_iam_api_key data source to look up the current IAM
-# principal (user_id or application_id) for the bucket policy admin
-# statements. The configuration fails closed without it — the 2023-04-17
-# implicit-deny model would lock out the admin.
-# Alternatively: export TF_VAR_access_key="$SCW_ACCESS_KEY"
-access_key = "SCW..."
+# REQUIRED: UUID of the Scaleway IAM application that runs OpenTofu and the
+# CI file sync. Used directly as the admin principal of the bucket policy
+# admin statements, in the documented "application_id:<UUID>" format — no
+# IAM API key lookup is performed. The configuration fails closed without a
+# valid UUID: the 2023-04-17 implicit-deny model would lock out the admin.
+# Alternatively: export TF_VAR_application_id="<your-application-uuid>"
+# Example below is a dummy placeholder, NOT a real identifier:
+application_id = "00000000-0000-0000-0000-000000000000"
 
 # Optional: globally unique name for the site bucket.
 # Default: "mistral-review-landing" (override if already taken).

@@ -1,5 +1,5 @@
 # ============================================================================
-# Current IAM principal — looked up via the scaleway_iam_api_key data source
+# Admin IAM principal — built directly from var.application_id
 # ============================================================================
 #
 # The official Scaleway bucket policy documentation
@@ -11,29 +11,20 @@
 # The "project_id:" prefix appears only in the deprecated 2012-10-17 examples
 # and is NOT a documented principal for 2023-04-17 policies.
 #
-# We look up the current API key to determine whether it belongs to a user
-# or an application, then use the matching principal format. The access_key
-# is the public identifier (not the secret key); the data source schema
-# deletes secret_key entirely, so no secret is read, stored, or output.
-#
-# access_key is a REQUIRED variable (fail-closed): the data source is always
-# queried, and a precondition on the bucket policy below verifies that the
-# looked-up principal is non-empty and well-formed before any apply proceeds.
-
-data "scaleway_iam_api_key" "current" {
-  access_key = var.access_key
-}
+# The admin principal is the Scaleway IAM application that runs OpenTofu and
+# the CI file sync. Its UUID is supplied through the REQUIRED, validated
+# variable var.application_id (fail-closed: empty or malformed values fail
+# validation before any plan proceeds) and used directly in the documented
+# "application_id:<UUID>" format. No scaleway_iam_api_key data source lookup
+# is performed: the IAM application therefore needs no permission on the IAM
+# API (an earlier version of this stack looked the principal up from the
+# access key, which failed with "insufficient permissions" on GetApiKey).
 
 locals {
-  # Build the admin principal string from the looked-up API key.
-  # An API key belongs to exactly one of: a user or an application.
-  # If both are empty the result is "user_id:" (invalid) — caught by the
-  # bucket policy precondition below, failing the plan before any apply.
-  admin_principal = (
-    data.scaleway_iam_api_key.current.application_id != ""
-    ? "application_id:${data.scaleway_iam_api_key.current.application_id}"
-    : "user_id:${data.scaleway_iam_api_key.current.user_id}"
-  )
+  # The bucket policy admin principal: the IAM application identifier in the
+  # documented application_id:<UUID> format. var.application_id is validated
+  # as a nonempty UUID, so this string is always well-formed.
+  admin_principal = "application_id:${var.application_id}"
 }
 
 # ============================================================================
@@ -100,7 +91,7 @@ resource "scaleway_object_bucket_website_configuration" "site" {
 #      Anonymous principals can read objects but cannot list the bucket
 #      or write/delete anything.
 #   2. AllowAdminPrincipalBucket — documented bucket-level S3 actions for
-#      the current IAM principal (looked up via scaleway_iam_api_key).
+#      the IAM application identified by var.application_id.
 #   3. AllowAdminPrincipalObjects — documented object-level S3 actions
 #      (GetObject, PutObject, DeleteObject) for CI file sync.
 resource "scaleway_object_bucket_policy" "site" {
@@ -166,17 +157,18 @@ resource "scaleway_object_bucket_policy" "site" {
   })
 
   lifecycle {
-    # Fail closed: verify the looked-up principal is well-formed before
-    # any apply proceeds. If the access_key is invalid, or the API key is
-    # not associated with a user or application, admin_principal would be
-    # "user_id:" (empty UUID) — an invalid principal that would produce a
-    # broken bucket policy and lock out the admin.
+    # Fail closed (defense in depth on top of the var.application_id
+    # validations): verify the admin principal is exactly the documented
+    # application_id:<UUID> format before any apply proceeds. An empty or
+    # malformed application_id would produce an invalid principal, a broken
+    # bucket policy, and lock out the admin under the 2023-04-17
+    # implicit-deny model.
     precondition {
       condition = can(regex(
-        "^(user_id|application_id):[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+        "^application_id:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
         local.admin_principal
       ))
-      error_message = "The looked-up IAM principal ('${local.admin_principal}') is empty or malformed. Expected 'user_id:<UUID>' or 'application_id:<UUID>'. Verify that TF_VAR_access_key / access_key is a valid Scaleway access key associated with an IAM user or application. This configuration fails closed to prevent the 2023-04-17 implicit-deny model from locking out the admin."
+      error_message = "The admin principal ('${local.admin_principal}') is not in the documented 'application_id:<UUID>' format. Set TF_VAR_application_id (or application_id in terraform.tfvars) to the UUID of the Scaleway IAM application running OpenTofu. This configuration fails closed to prevent the 2023-04-17 implicit-deny model from locking out the admin."
     }
   }
 }

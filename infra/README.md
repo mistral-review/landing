@@ -38,9 +38,10 @@ https://mistral-review.com
 - **Bucket**: private, website configuration enabled (`index.html`).
   Bucket policy (Scaleway format `2023-04-17`) grants public `s3:GetObject`
   on objects only (`Principal: "*"`), plus specific documented admin actions
-  for the current IAM principal (looked up via `scaleway_iam_api_key` using
-  the REQUIRED `access_key` variable). Fail-closed: the config refuses to
-  plan if the principal cannot be resolved.
+  for the IAM application identified by the REQUIRED `application_id`
+  variable, used directly in the documented `application_id:<UUID>`
+  principal format — no IAM API key lookup is performed. Fail-closed: the
+  config refuses to plan without a valid, nonempty UUID.
 - **Pipeline chain**: DNS stage → TLS stage (managed Let's Encrypt cert) →
   Cache stage (fallback TTL 3600s) → Backend stage (S3 website origin).
   Only the apex FQDN is attached to the DNS stage — no `www` subdomain.
@@ -80,11 +81,15 @@ export AWS_SECRET_ACCESS_KEY="$SCW_SECRET_KEY"
 
 Never commit credentials. `terraform.tfvars` is git-ignored.
 
-**Required: bucket policy admin principal.** Set `TF_VAR_access_key="$SCW_ACCESS_KEY"`
-(or `access_key` in `terraform.tfvars`). This is a **required** variable —
-the configuration fails closed without it. The `scaleway_iam_api_key` data
-source uses it to look up the current IAM principal (`user_id` or
-`application_id`) for the bucket policy admin statements. See
+**Required: bucket policy admin principal.** Set
+`TF_VAR_application_id="<your-iam-application-uuid>"` (or `application_id`
+in `terraform.tfvars`). This is a **required** variable — the configuration
+fails closed without a valid, nonempty UUID. The UUID is the identifier of
+the Scaleway IAM application that runs OpenTofu and the CI file sync; it is
+used directly as the `application_id:<UUID>` admin principal of the bucket
+policy statements, with **no IAM API key lookup** (the IAM application
+therefore needs no permission on the IAM API). The application ID is a
+public identifier, not a secret — but never commit the real value. See
 [Bucket policy and implicit-deny lockout](#bucket-policy-and-implicit-deny-lockout-2023-04-17).
 
 ## Setup
@@ -92,10 +97,10 @@ source uses it to look up the current IAM principal (`user_id` or
 ```bash
 cd landing/infra
 
-# 1. Set the REQUIRED access_key (fail-closed — the config refuses to
-#    plan without it):
-export TF_VAR_access_key="$SCW_ACCESS_KEY"
-#    Or add access_key = "SCW..." to terraform.tfvars (see example file).
+# 1. Set the REQUIRED application_id (fail-closed — the config refuses to
+#    plan without a valid UUID):
+export TF_VAR_application_id="<your-iam-application-uuid>"
+#    Or add application_id = "<uuid>" to terraform.tfvars (see example file).
 
 # 2. Initialise with the remote state backend.
 #    The state bucket name is supplied here (partial backend config):
@@ -113,9 +118,9 @@ tofu apply
 ### Offline validation (no cloud access needed)
 
 ```bash
-# access_key is required even for offline validation (fail-closed).
-# Use a dummy value — the mocked provider never makes real API calls.
-export TF_VAR_access_key="SCWDummyAccessKeyForOfflineTests"
+# application_id is required even for offline validation (fail-closed).
+# Use a dummy UUID — the mocked provider never makes real API calls.
+export TF_VAR_application_id="00000000-0000-0000-0000-000000000000"
 
 tofu init -backend=false
 tofu fmt -check
@@ -147,7 +152,7 @@ time against the same state.
 
 ## IAM scope
 
-The Scaleway IAM application/user running OpenTofu needs the following
+The Scaleway IAM application running OpenTofu needs the following
 permission sets scoped to the target project:
 
 | Permission set | Purpose |
@@ -155,6 +160,13 @@ permission sets scoped to the target project:
 | `ObjectStorageFullAccess` | Create/configure the site bucket, website config, bucket policy |
 | `EdgeServicesFullAccess` | Create pipeline and all stages (DNS, TLS, cache, backend, head) |
 | `DomainFullAccess` (or `DomainDNSFullAccess`) | Read the existing DNS zone, create/update the apex ALIAS record |
+
+No permission on the Scaleway IAM API is required: the admin principal is
+built directly from the supplied `application_id` variable, and no
+`scaleway_iam_api_key` data source lookup is performed. (An earlier version
+of this stack looked the principal up from the access key, which required
+an IAM API read permission and failed with "insufficient permissions" on
+`GetApiKey`.)
 
 For the **state bucket only**, a separate restrictive policy is recommended:
 read/write on the state bucket prefix only, no access to other buckets.
@@ -215,50 +227,54 @@ The bucket policy in `main.tf` therefore includes three statements:
    `s3:GetBucketWebsite`, `s3:PutBucketWebsite`, `s3:DeleteBucketWebsite`,
    `s3:GetBucketVersioning`, `s3:PutBucketVersioning`, `s3:GetBucketTagging`,
    `s3:PutBucketTagging`, `s3:DeleteBucket`) on the bucket resource for the
-   current IAM principal.
+   IAM application identified by `var.application_id`, as
+   `{ "SCW": "application_id:<UUID>" }`.
 
 3. **`AllowAdminPrincipalObjects`** — documented object-level actions
    (`s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`) on `bucket/*` for
-   the current IAM principal, needed by the CI file-sync workflow.
+   the same IAM application principal, needed by the CI file-sync workflow.
 
 #### Fail-closed design
 
-This configuration **fails closed** — it refuses to plan or apply if the
-admin principal cannot be resolved:
+This configuration **fails closed** — it refuses to plan or apply without a
+valid admin principal:
 
-1. **`access_key` is a REQUIRED variable** (no default) with a nonempty
-   validation rule. An empty or missing value fails at plan time.
-2. **The `scaleway_iam_api_key` data source is always queried** (no `count`
-   conditional). If the access key is invalid, the data source read fails.
-3. **A `lifecycle.precondition` on the bucket policy** verifies that the
-   looked-up principal matches `^(user_id|application_id):<UUID>$`. If the
-   API key is not associated with a user or application, the principal
-   would be `user_id:` (empty UUID) and the precondition blocks the plan.
+1. **`application_id` is a REQUIRED variable** (fail-closed): its default is
+   an empty string, which always fails the nonempty validation, so no plan
+   can succeed without an explicit value.
+2. **A UUID format validation** rejects any malformed value (the principal
+   must be exactly `application_id:<UUID>`).
+3. **A `lifecycle.precondition` on the bucket policy** (defense in depth)
+   verifies that the built admin principal matches
+   `^application_id:<UUID>$` before any apply proceeds.
 
 This ensures a real apply can never produce a bucket policy that locks out
 the admin.
 
-#### Setting the access key
+#### Setting the application ID
 
 ```bash
 # Option A: environment variable (CI recommended)
-export TF_VAR_access_key="$SCW_ACCESS_KEY"
+export TF_VAR_application_id="<your-iam-application-uuid>"
 
 # Option B: terraform.tfvars (local development)
-# access_key = "SCW..."
+# application_id = "<your-iam-application-uuid>"
 ```
 
-In the CI workflow (`.github/workflows/deploy-scaleway.yml`), add:
+In the CI workflow (`.github/workflows/deploy-scaleway.yml`), the
+`deploy-infra` job maps it from the `SCW_APPLICATION_ID` repository
+variable (a public identifier, not a secret):
 ```yaml
 env:
-  TF_VAR_access_key: ${{ secrets.SCW_ACCESS_KEY }}
+  TF_VAR_application_id: ${{ vars.SCW_APPLICATION_ID }}
 ```
 
-The variable is marked `sensitive = true` so it is redacted from plan/apply
-output. It is still stored in the Terraform state (as all input variables
-are) — the access key is the public identifier, not the secret key. The
-`scaleway_iam_api_key` data source schema deletes `secret_key` entirely;
-no secret is read, stored, or output.
+The application ID is embedded in the bucket policy, which is readable
+through the Scaleway API — it is a public identifier, not a credential.
+The `SCW_ACCESS_KEY`/`SCW_SECRET_KEY` secrets are used only to authenticate
+the Scaleway provider and the S3 state backend; they are never read,
+stored, or output by the bucket policy configuration, and no IAM API key
+lookup is performed.
 
 #### Extra IAM permissions required
 
@@ -323,9 +339,9 @@ policy statements described above.
 | `versions.tf` | OpenTofu + provider version constraints |
 | `providers.tf` | Scaleway provider configuration |
 | `backend.tf` | S3 remote state (partial config, `use_lockfile`) |
-| `variables.tf` | Input variables (`access_key` is REQUIRED, all others have defaults) |
-| `main.tf` | IAM principal lookup, bucket, bucket policy, pipeline, and all Edge Services stages |
+| `variables.tf` | Input variables (`application_id` is REQUIRED/fail-closed, all others have defaults) |
+| `main.tf` | Admin principal (from `var.application_id`), bucket, bucket policy, pipeline, and all Edge Services stages |
 | `dns.tf` | DNS zone data source + apex ALIAS record (with `default_fqdn` precondition) |
 | `outputs.tf` | Stack outputs |
-| `tests/infra.tftest.hcl` | Offline tests with mocked provider (6 test runs incl. fail-closed rejection) |
+| `tests/infra.tftest.hcl` | Offline tests with mocked provider (8 test runs incl. missing/malformed `application_id` rejection and exact policy principal) |
 | `terraform.tfvars.example` | Example variable values |
