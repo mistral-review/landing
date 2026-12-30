@@ -12,7 +12,8 @@ https://mistral-review.com
         ▼
 ┌─────────────────────────────────────────┐
 │  Scaleway DNS (existing zone)           │
-│  apex ALIAS → pipeline default FQDN     │
+│  apex ALIAS → <pipeline-uuid>.svc.      │
+│  edge.scw.cloud (canonical endpoint)    │
 └──────────────────┬──────────────────────┘
                    │
         ▼
@@ -63,8 +64,74 @@ https://mistral-review.com
 - **DNS**: the existing zone for `mistral-review.com` is looked up read-only
   via `scaleway_domain_zone` data source. Only the apex `ALIAS` record is
   managed; all other records are preserved. No zone is created.
-  The ALIAS target includes a trailing dot to match the Scaleway DNS API
-  behavior and avoid a perpetual diff.
+  The ALIAS target is the pipeline's canonical Edge Services endpoint
+  (see [Apex ALIAS target](#apex-alias-target)) and includes a trailing dot
+  to match the Scaleway DNS API behavior and avoid a perpetual diff.
+
+## Apex ALIAS target
+
+The apex `ALIAS` record points `mistral-review.com` at the pipeline's
+**canonical Edge Services endpoint**:
+
+```
+<pipeline-uuid>.svc.edge.scw.cloud.
+```
+
+The target is computed in `dns.tf` (`local.pipeline_endpoint`) as:
+
+1. **the API-computed DNS stage `default_fqdn` when it is non-empty** —
+   preferred because it is the actual value returned by Scaleway;
+2. **otherwise the standard endpoint derived from the pipeline UUID** —
+   `<pipeline-uuid>.svc.edge.scw.cloud`.
+
+The fallback is required because **with custom FQDNs attached to the DNS
+stage, the API leaves `default_fqdn` empty**: per the Scaleway SDK
+(`edge_services` v1beta1, `DNSStageType`), the stage type is then
+`managed`/`custom` instead of `auto`. Deployment run
+[52787723838](https://github.com/mistral-review/landing/actions/runs/52787723838)
+failed exactly on this: all stages were created, but the previous
+`default_fqdn != ""` precondition blocked the apex ALIAS record.
+
+The derived format is verified against:
+
+- the official Scaleway docs (source: `scaleway/docs-content`,
+  `pages/edge-services/reference-content/cname-record.mdx`,
+  `pages/edge-services/concepts.mdx`): *"the backend content is served
+  through the standard Edge Services endpoint, e.g.
+  `pipeline-id.svc.edge.scw.cloud`"*;
+- `pages/edge-services/how-to/configure-custom-domain.mdx`: the original
+  endpoint *"will continue to work after you add a customized domain"*;
+- the provider/SDK: `default_fqdn` is a computed-only attribute
+  (provider v2.96.0 schema) and `fqdns` is documented in the format
+  `subdomain.example.com`;
+- **public DNS checks** (2026-12-30): the docs' example endpoint
+  `79778b1b-afbf-47a8-9609-f034ae28dfaf.svc.edge.scw.cloud` resolves
+  publicly (CNAME → `*.cache01.edge.scw.cloud`, A/AAAA answers), while a
+  random UUID under `svc.edge.scw.cloud` returns `NXDOMAIN` — the zone has
+  no wildcard and the label is the pipeline **UUID**, not the pipeline name.
+
+Guards (fail closed, on `scaleway_domain_record.apex_alias`):
+
+- when the endpoint is derived, the pipeline ID must be a valid UUID;
+- the effective target must be a valid FQDN (non-empty, at least one dot) —
+  an empty target would otherwise produce `"."`, an invalid ALIAS target.
+
+The record data keeps **exactly one trailing dot** (the Scaleway DNS API
+stores absolute FQDNs with a trailing dot and the provider does not
+normalize ALIAS data in its `DiffSuppressFunc`; the official docs show the
+same trailing-dot form).
+
+**Conflicting automatic records**: the official docs state that when a
+custom subdomain is attached and the domain is managed with Scaleway Domains
+and DNS, Scaleway auto-generates the CNAME record and asks not to modify or
+delete it. Authoritative queries against `ns0`/`ns1.dom.scw.cloud` on
+2026-12-30 show the `mistral-review.com` zone contains only its NS/SOA
+records — no automatic record at the apex or `www` — so no conflict exists
+today. Re-check before applying:
+
+```bash
+dig @ns0.dom.scw.cloud mistral-review.com ANY +tcp
+```
 
 ## Prerequisites
 
@@ -398,7 +465,11 @@ policy statements described above.
 - **Existing apex record**: if an ALIAS or CNAME record already exists at the
   apex, `tofu apply` will attempt to add a second record. Scaleway DNS
   requires ALIAS/CNAME records to be unique per name — remove the existing
-  record manually before applying, or import it into state.
+  record manually before applying, or import it into state. This includes
+  **automatic records**: when a custom FQDN is attached and the domain is
+  managed with Scaleway Domains and DNS, Scaleway can auto-generate the
+  record (see [Apex ALIAS target](#apex-alias-target)) — check the zone
+  with `dig @ns0.dom.scw.cloud mistral-review.com ANY +tcp` before applying.
 - **Site files**: this configuration does NOT upload site files. The CI/CD
   workflow (`.github/workflows/deploy-scaleway.yml`) is responsible for
   syncing the `build/` output to the bucket.
@@ -417,7 +488,9 @@ policy statements described above.
 | `edge_services_plan_name` | Name of the Edge Services plan the project is subscribed to |
 | `pipeline_id` | Edge Services pipeline ID (UUID format) |
 | `site_url` | Public HTTPS URL (`https://mistral-review.com`) |
-| `pipeline_default_fqdn` | Default FQDN of the pipeline (ALIAS target) |
+| `pipeline_default_fqdn` | Raw API-computed default FQDN of the DNS stage (empty with custom FQDNs) |
+| `pipeline_endpoint` | Canonical endpoint used as the apex ALIAS target (no trailing dot) |
+| `apex_alias_target` | Exact apex ALIAS record data (with one trailing dot) |
 | `bucket_website_endpoint` | Direct S3 website endpoint hostname (do not share) |
 | `dns_zone_id` | ID of the looked-up existing DNS zone |
 
@@ -430,7 +503,7 @@ policy statements described above.
 | `backend.tf` | S3 remote state (partial config, `use_lockfile`) |
 | `variables.tf` | Input variables (`application_id` is REQUIRED/fail-closed, all others have defaults) |
 | `main.tf` | Admin principal (from `var.application_id`), bucket, bucket policy, Edge Services plan subscription, pipeline, and all Edge Services stages |
-| `dns.tf` | DNS zone data source + apex ALIAS record (with `default_fqdn` precondition) |
+| `dns.tf` | DNS zone data source + apex ALIAS record (canonical endpoint derivation with UUID/target guards) |
 | `outputs.tf` | Stack outputs |
-| `tests/infra.tftest.hcl` | Offline tests with mocked provider (incl. missing/malformed `application_id` rejection, exact policy principal, `s3:DeleteBucket` absence regression guard, Edge Services plan validation) |
+| `tests/infra.tftest.hcl` | Offline tests with mocked provider (incl. missing/malformed `application_id` rejection, exact policy principal, `s3:DeleteBucket` absence regression guard, Edge Services plan validation, empty `default_fqdn` endpoint derivation, invalid pipeline ID / malformed target rejection) |
 | `terraform.tfvars.example` | Example variable values |

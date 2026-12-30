@@ -273,6 +273,11 @@ resource "scaleway_edge_services_tls_stage" "main" {
 #   - no DNS record exists for www.mistral-review.com
 #   - attaching an FQDN without a matching DNS record risks managed
 #     Let's Encrypt certificate provisioning failures for that FQDN
+#
+# NOTE: with custom FQDNs attached, the API leaves the stage's computed
+# default_fqdn EMPTY (stage type "managed"/"custom" instead of "auto" per the
+# Scaleway SDK) — the apex ALIAS record in dns.tf therefore derives the
+# canonical endpoint from the pipeline UUID when default_fqdn is empty.
 resource "scaleway_edge_services_dns_stage" "main" {
   pipeline_id  = scaleway_edge_services_pipeline.main.id
   project_id   = var.project_id != "" ? var.project_id : null

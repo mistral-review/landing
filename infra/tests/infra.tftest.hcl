@@ -75,7 +75,7 @@ mock_provider "scaleway" {
     defaults = {
       id           = "55555555-5555-5555-5555-555555555555"
       type         = "dns"
-      default_fqdn = "mistral-review-landing.svc.edge.scw.cloud"
+      default_fqdn = "11111111-1111-1111-1111-111111111111.svc.edge.scw.cloud"
       created_at   = "2026-01-01T00:00:00Z"
       updated_at   = "2026-01-01T00:00:00Z"
     }
@@ -221,10 +221,12 @@ run "validate_full_plan" {
 
   # ALIAS data must have exactly one trailing dot to match the Scaleway
   # DNS API behavior and avoid a perpetual diff (the provider does not
-  # normalize ALIAS data in DiffSuppressFunc).
+  # normalize ALIAS data in DiffSuppressFunc). With a non-empty mocked
+  # default_fqdn, the API-computed value is used as-is (canonical endpoint
+  # format: <pipeline-uuid>.svc.edge.scw.cloud).
   assert {
-    condition     = scaleway_domain_record.apex_alias.data == "mistral-review-landing.svc.edge.scw.cloud."
-    error_message = "ALIAS data must end with exactly one trailing dot."
+    condition     = scaleway_domain_record.apex_alias.data == "11111111-1111-1111-1111-111111111111.svc.edge.scw.cloud."
+    error_message = "ALIAS data must be the canonical endpoint <pipeline-uuid>.svc.edge.scw.cloud. with exactly one trailing dot."
   }
 
   assert {
@@ -514,6 +516,18 @@ run "verify_outputs" {
     condition     = output.site_url == "https://mistral-review.com"
     error_message = "output.site_url should be the HTTPS apex URL."
   }
+
+  # With the default mock (non-empty default_fqdn), the API-computed value
+  # is the canonical endpoint used as the ALIAS target.
+  assert {
+    condition     = output.pipeline_endpoint == "11111111-1111-1111-1111-111111111111.svc.edge.scw.cloud"
+    error_message = "output.pipeline_endpoint should be the API-computed default FQDN when non-empty (no trailing dot)."
+  }
+
+  assert {
+    condition     = output.apex_alias_target == "11111111-1111-1111-1111-111111111111.svc.edge.scw.cloud."
+    error_message = "output.apex_alias_target should be pipeline_endpoint with exactly one trailing dot."
+  }
 }
 
 # ---------------------------------------------------------------------------
@@ -595,4 +609,109 @@ run "custom_application_id_principal" {
     condition     = jsondecode(scaleway_object_bucket_policy.site.policy).Statement[0].Principal == "*"
     error_message = "Public read statement must keep Principal: * regardless of application_id."
   }
+}
+
+# ---------------------------------------------------------------------------
+# Test 7: empty default_fqdn with custom FQDNs (the run 52787723838 failure
+# mode) — the apex ALIAS target must be derived from the pipeline UUID:
+# <pipeline-uuid>.svc.edge.scw.cloud. (verified canonical endpoint format).
+# The pipeline ID used here is the publicly documented example endpoint from
+# the official Scaleway docs (edge-services/reference-content/cname-record),
+# which publicly resolves — a realistic UUID, not a real identifier of this
+# project.
+# ---------------------------------------------------------------------------
+
+run "empty_default_fqdn_derives_pipeline_uuid_endpoint" {
+  command = plan
+
+  variables {
+    application_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+  }
+
+  override_resource {
+    target = scaleway_edge_services_dns_stage.main
+    values = {
+      default_fqdn = ""
+    }
+  }
+
+  override_resource {
+    target = scaleway_edge_services_pipeline.main
+    values = {
+      id = "79778b1b-afbf-47a8-9609-f034ae28dfaf"
+    }
+  }
+
+  assert {
+    condition     = scaleway_domain_record.apex_alias.data == "79778b1b-afbf-47a8-9609-f034ae28dfaf.svc.edge.scw.cloud."
+    error_message = "With an empty default_fqdn, the ALIAS target must be derived from the pipeline UUID: <pipeline-uuid>.svc.edge.scw.cloud. with exactly one trailing dot."
+  }
+
+  assert {
+    condition     = output.pipeline_endpoint == "79778b1b-afbf-47a8-9609-f034ae28dfaf.svc.edge.scw.cloud"
+    error_message = "output.pipeline_endpoint must be the derived canonical endpoint (no trailing dot) when default_fqdn is empty."
+  }
+
+  assert {
+    condition     = output.apex_alias_target == "79778b1b-afbf-47a8-9609-f034ae28dfaf.svc.edge.scw.cloud."
+    error_message = "output.apex_alias_target must be the derived endpoint with exactly one trailing dot."
+  }
+
+  assert {
+    condition     = output.pipeline_default_fqdn == ""
+    error_message = "output.pipeline_default_fqdn must expose the raw (empty) API-computed value."
+  }
+}
+
+# ---------------------------------------------------------------------------
+# Test 8: guard against an invalid pipeline ID when the endpoint is derived
+# from it (default_fqdn empty) — the plan must fail closed on the apex
+# ALIAS record precondition instead of creating an unresolvable record.
+# ---------------------------------------------------------------------------
+
+run "reject_invalid_pipeline_id_when_deriving_endpoint" {
+  command = plan
+
+  variables {
+    application_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+  }
+
+  override_resource {
+    target = scaleway_edge_services_dns_stage.main
+    values = {
+      default_fqdn = ""
+    }
+  }
+
+  override_resource {
+    target = scaleway_edge_services_pipeline.main
+    values = {
+      id = "not-a-uuid"
+    }
+  }
+
+  expect_failures = [scaleway_domain_record.apex_alias]
+}
+
+# ---------------------------------------------------------------------------
+# Test 9: guard against a malformed ALIAS target — a non-empty but invalid
+# default_fqdn must fail the target precondition (fail closed) instead of
+# creating an invalid DNS record.
+# ---------------------------------------------------------------------------
+
+run "reject_malformed_alias_target" {
+  command = plan
+
+  variables {
+    application_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+  }
+
+  override_resource {
+    target = scaleway_edge_services_dns_stage.main
+    values = {
+      default_fqdn = "not a valid fqdn"
+    }
+  }
+
+  expect_failures = [scaleway_domain_record.apex_alias]
 }
