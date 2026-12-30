@@ -1,0 +1,418 @@
+/*
+ * Mistral Review — global styles.
+ *
+ * Tokens, font faces, base element rules and the utilities shared by several
+ * components live here. Each component keeps its own layout rules in its
+ * <style> block (see src/lib/components). Class selectors that target content
+ * authored by a parent component (snippet content) must stay global, because
+ * Svelte scopes component styles to the component's own template.
+ *
+ * Pixel art rule: a picture is always shown at a whole multiple of its own
+ * size, with image-rendering: pixelated.
+ */
+
+@font-face {
+	font-family: Bourrasque;
+	src: url('./lib/assets/fonts/bourrasque.woff2') format('woff2');
+	font-display: swap;
+}
+@font-face {
+	font-family: 'Atkinson Hyperlegible Next';
+	src: url('./lib/assets/fonts/atkinson-hyperlegible-next.woff2') format('woff2');
+	font-weight: 200 800;
+	font-display: swap;
+}
+@font-face {
+	font-family: 'Atkinson Hyperlegible Mono';
+	src: url('./lib/assets/fonts/atkinson-hyperlegible-mono.woff2') format('woff2');
+	font-weight: 200 800;
+	font-display: swap;
+}
+
+/* Tokens ------------------------------------------------------------------ */
+
+:root {
+	/* The five bands of the windsock, with their lit and shaded sides. */
+	--sun-lit: #ffdd73;
+	--sun: #ffaf01;
+	--sun-shade: #d39101;
+	--tangerine-lit: #ffb060;
+	--tangerine: #ff8204;
+	--tangerine-shade: #db6903;
+	--ember-lit: #ff8e61;
+	--ember: #fa500f;
+	--ember-shade: #c23700;
+	--red-lit: #ff6660;
+	--red: #e51300;
+	--red-shade: #ad0e00;
+	--crimson-lit: #e51300;
+	--crimson: #c4001d;
+	--crimson-shade: #7a0a00;
+
+	/* Day */
+	--ivory: #fafaf4;
+	--cream: #f2f1e8;
+	--sand: #e4e2d6;
+	--stone: #bfbcac;
+	--wheat: #fff4d2;
+
+	/* Night */
+	--ink: #151524;
+	--night: #242433;
+	--night-raised: #343446;
+	--slate: #56566c;
+
+	/* Only for what happens on the visitor's computer, and for focus. */
+	--local: #0082e6;
+	--local-lit: #b9daff;
+	--local-shade: #044298;
+
+	--body: 'Atkinson Hyperlegible Next', system-ui, sans-serif;
+	--code: 'Atkinson Hyperlegible Mono', ui-monospace, monospace;
+	/* Drawn on a 16 px grid: only use it at 2rem, 3rem or 4rem. */
+	--display: Bourrasque, 'Atkinson Hyperlegible Next', system-ui, sans-serif;
+
+	--gutter: 1.25rem;
+	--section: 5rem;
+	--px: 3px; /* pixel of the hero landscape */
+	--dot: 3px; /* pixel of frames and buttons */
+	--focus: var(--local);
+	/* Hides the stars behind the text of the two night sections. */
+	--stars-off: linear-gradient(transparent 3rem, var(--night) 4.5rem);
+}
+
+@media (min-width: 40rem) {
+	:root {
+		--gutter: 2.5rem;
+		--px: 4px;
+		--dot: 4px;
+	}
+}
+@media (min-width: 60rem) {
+	:root {
+		--stars-off: linear-gradient(
+			90deg,
+			var(--night) max(50% + 8.5rem, 49rem),
+			transparent max(50% + 18rem, 58rem)
+		);
+	}
+}
+@media (min-width: 70rem) {
+	:root {
+		--section: 7.5rem;
+		--px: 5px;
+	}
+}
+@media (min-width: 112rem) {
+	:root {
+		--px: 6px;
+	}
+}
+
+/* Base --------------------------------------------------------------------- */
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+
+html {
+	-webkit-text-size-adjust: 100%;
+	text-size-adjust: 100%;
+}
+
+body {
+	margin: 0;
+	background: var(--ivory);
+	color: var(--ink);
+	font: 400 1.125rem/1.55 var(--body);
+}
+
+h1,
+h2,
+h3,
+h4,
+p,
+ul,
+ol,
+dl,
+dd,
+figure,
+pre {
+	margin: 0;
+	padding: 0;
+}
+
+ul,
+ol {
+	list-style: none;
+}
+
+h1,
+h2 {
+	font: 400 2rem/2.25rem var(--display);
+	text-wrap: balance;
+}
+
+h3 {
+	font: 700 1.375rem/1.3 var(--body);
+	text-wrap: balance;
+}
+
+h4 {
+	font: 700 1.125rem/1.4 var(--body);
+}
+
+code {
+	font-family: var(--code);
+	font-size: 0.9375em;
+	overflow-wrap: break-word;
+}
+
+img {
+	display: block;
+	image-rendering: pixelated;
+}
+
+p > img {
+	display: inline-block;
+	vertical-align: -0.3em;
+}
+
+a {
+	color: inherit;
+	text-decoration-thickness: 2px;
+	text-underline-offset: 0.2em;
+}
+
+a:hover {
+	text-decoration-thickness: 4px;
+}
+
+:focus-visible {
+	outline: 4px solid var(--focus);
+	outline-offset: 4px;
+}
+
+main:focus {
+	outline: none;
+}
+
+[id] {
+	scroll-margin-top: 1.5rem;
+}
+
+/* Shared utilities --------------------------------------------------------- */
+
+.wrap {
+	width: min(75rem, 100% - 2 * var(--gutter));
+	margin-inline: auto;
+}
+
+.section-head {
+	display: grid;
+	gap: 1.25rem;
+	max-width: 46rem;
+}
+
+.section-head h2,
+.data h2,
+.limits h2,
+.faq h2 {
+	font-size: 2rem;
+	line-height: 2.25rem;
+}
+
+@media (min-width: 60rem) {
+	.section-head h2,
+	.data h2,
+	.limits h2,
+	.faq h2 {
+		font-size: 3rem;
+		line-height: 3.25rem;
+	}
+}
+
+.icon {
+	width: 1.5rem;
+	height: 1.5rem;
+	fill: currentColor;
+	flex: none;
+}
+
+.link-out {
+	display: inline-block;
+	padding-block: 0.25rem;
+}
+
+.link-out .icon,
+.site-nav__source .icon {
+	width: 0.75rem;
+	height: 0.75rem;
+	margin-left: 0.4rem;
+}
+
+.nowrap {
+	white-space: nowrap;
+}
+
+.skip-link {
+	position: absolute;
+	z-index: 10;
+	top: 0.75rem;
+	left: 0.75rem;
+	padding: 0.75rem 1rem;
+	background: var(--ink);
+	color: var(--ivory);
+	transform: translateY(-200%);
+}
+
+.skip-link:focus {
+	transform: none;
+}
+
+/* Pixel frame, shared ------------------------------------------------------- */
+/* A filled box with an outline and notched corners, drawn with shadows so that */
+/* focus outlines are never clipped. It needs 2 dots of free space around it.  */
+
+.frame {
+	--fill: var(--ivory);
+	--line: var(--ink);
+	--n: calc(-1 * var(--dot));
+	--p: var(--dot);
+	margin: calc(2 * var(--dot));
+	background: var(--fill);
+	box-shadow:
+		0 var(--n) var(--fill),
+		0 var(--p) var(--fill),
+		var(--n) 0 var(--fill),
+		var(--p) 0 var(--fill),
+		var(--n) var(--n) var(--line),
+		var(--p) var(--n) var(--line),
+		var(--n) var(--p) var(--line),
+		var(--p) var(--p) var(--line),
+		0 calc(2 * var(--n)) var(--line),
+		0 calc(2 * var(--p)) var(--line),
+		calc(2 * var(--n)) 0 var(--line),
+		calc(2 * var(--p)) 0 var(--line);
+}
+
+/* Dashed means invented. Solid means it happened. */
+.frame--dashed {
+	margin: 0;
+	border: var(--dot) dashed var(--ink);
+	box-shadow: none;
+}
+
+.made-up {
+	display: flex;
+	align-items: center;
+	gap: 0.625rem;
+	width: fit-content;
+	padding: 0.375rem 0.75rem 0.375rem 0.5rem;
+	background: var(--wheat);
+	color: var(--ink);
+	font-size: 1rem;
+	line-height: 1.4;
+}
+
+/* Comment content, shared --------------------------------------------------- */
+/* These classes style content authored inside Comment's snippets by the parent */
+/* components (Example, SecurityMode, Hero): they must stay global.            */
+
+.comment__header time {
+	margin-left: auto;
+}
+
+.comment__file {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.comment__body {
+	display: grid;
+	gap: 0.875rem;
+	padding: 1rem;
+}
+
+.comment__title {
+	font-size: 1.1875rem;
+	font-weight: 700;
+	line-height: 1.4;
+}
+
+.bot-tag {
+	padding: 0 0.375rem;
+	background: var(--ink);
+	color: var(--ivory);
+	font-size: 0.875rem;
+	line-height: 1.375rem;
+}
+
+.mention {
+	font-size: 1.25rem;
+}
+
+.mention span {
+	background: var(--sun-lit);
+}
+
+.reaction {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.5rem;
+	justify-self: start;
+	padding: 0.125rem 0.625rem 0.125rem 0.375rem;
+	background: var(--sand);
+	font-size: 1rem;
+}
+
+.priority {
+	display: inline-block;
+	padding: 0 0.375rem;
+	background: var(--sun);
+	color: var(--ink);
+	font-weight: 700;
+}
+
+.priority--high {
+	background: var(--red);
+	color: #fff;
+}
+
+.coverage {
+	display: flex;
+	gap: 0.625rem;
+	padding: 0.625rem 0.875rem 0.625rem 0.625rem;
+	background: var(--wheat);
+}
+
+.coverage code {
+	overflow-wrap: anywhere;
+}
+
+.cut {
+	color: var(--slate);
+}
+
+.status {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.75rem 2.25rem;
+}
+
+.status dt {
+	color: var(--slate);
+	font-size: 1rem;
+}
+
+.status dd {
+	font-weight: 700;
+}
+
+.status__done {
+	display: flex;
+	align-items: center;
+	gap: 0.25rem;
+}
