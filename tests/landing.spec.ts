@@ -1,0 +1,446 @@
+import { expect, test } from '@playwright/test';
+import { aiInstallPrompt, cli } from '../src/lib/commands';
+import { links } from '../src/lib/links';
+
+// The app is served from the /landing/ base path, like on GitHub Pages.
+const LANDING = '/landing/';
+const ORIGIN = 'http://localhost:4173';
+
+// The exact prompt required for the AI-agent install method, verbatim.
+const EXPECTED_PROMPT =
+	'Help me install Mistral Review using https://github.com/mistral-review/cli/blob/main/docs/provisioning.md. Check my system, install the official CLI if needed, then guide me through setup. Ask before creating resources or incurring costs. Keep secrets out of chat and tell me what you verified.';
+
+test.describe('landing page', () => {
+	test('presents the product and the setup command on the first screen', async ({ page }) => {
+		await page.goto(LANDING);
+		await expect(page).toHaveTitle(/Mistral Review/);
+		const title = page.getByRole('heading', {
+			level: 1,
+			name: 'Pull request reviews from your own Mistral workspace'
+		});
+		await expect(title).toBeVisible();
+		// "setup command" also matches "first setup command" without exact.
+		await expect(page.getByRole('group', { name: 'setup command', exact: true })).toBeVisible();
+		// On mobile the header navigation is collapsed behind the menu button,
+		// so the always-visible hero link is asserted here.
+		await expect(page.getByRole('link', { name: 'Read the source' })).toBeVisible();
+	});
+
+	test('keeps the first screen really inside the viewport', async ({ page }) => {
+		await page.goto(LANDING);
+		const viewport = page.viewportSize();
+		expect(viewport).not.toBeNull();
+		for (const locator of [
+			page.getByRole('heading', { level: 1 }),
+			page.getByRole('group', { name: 'setup command', exact: true })
+		]) {
+			const box = await locator.boundingBox();
+			expect(box).not.toBeNull();
+			expect(box!.y).toBeGreaterThanOrEqual(0);
+			expect(box!.y + box!.height).toBeLessThanOrEqual(viewport!.height);
+		}
+	});
+
+	test('lists the setup, update, doctor and uninstall commands', async ({ page }) => {
+		await page.goto(LANDING);
+		for (const name of ['setup', 'update', 'doctor', 'uninstall'] as const) {
+			const group = page.getByRole('group', { name: `${name} command`, exact: true });
+			await expect(group).toBeVisible();
+			await expect(group.locator('code')).toHaveText(cli.commands[name]);
+		}
+		// The CLI requires the target release version for update (verified in ../cli).
+		await expect(
+			page.getByRole('group', { name: 'update command', exact: true }).locator('code')
+		).toHaveText('mistral-review update --release-version X.Y.Z');
+		// The second setup command keeps its own accessible name.
+		await expect(
+			page.getByRole('group', { name: 'first setup command', exact: true }).locator('code')
+		).toHaveText(cli.commands.setup);
+	});
+
+	test('shows the install command of each system and its distribution channels', async ({
+		page
+	}) => {
+		await page.goto(LANDING);
+		// One user-space install script per system (verified in ../cli).
+		const shell = page.getByRole('group', { name: 'Linux and macOS install command', exact: true });
+		await expect(shell.locator('code')).toHaveText(cli.commands.installShell);
+		const powerShell = page.getByRole('group', {
+			name: 'Windows PowerShell install command',
+			exact: true
+		});
+		await expect(powerShell.locator('code')).toHaveText(cli.commands.installPowerShell);
+		// Released state: both methods end at the same guided setup.
+		// String matching normalizes whitespace, unlike a regex.
+		await expect(
+			page.getByText('Both methods end at the same guided setup.', { exact: false })
+		).toBeVisible();
+		// The distribution channels use the centralized links.
+		await expect(page.getByRole('link', { name: 'GitHub Releases', exact: true })).toHaveAttribute(
+			'href',
+			links.cliReleases
+		);
+		await expect(page.getByRole('link', { name: 'GitHub Packages', exact: true })).toHaveAttribute(
+			'href',
+			links.packages
+		);
+	});
+
+	test('presents two install methods of equal visibility at the journey entry', async ({
+		page
+	}, testInfo) => {
+		await page.goto(LANDING);
+		// The choice is visible at the entry of the setup journey.
+		await expect(page.getByRole('heading', { name: 'Two ways to install' })).toBeVisible();
+		// Terminal method: both OS commands.
+		await expect(
+			page.getByRole('group', { name: 'Linux and macOS install command', exact: true })
+		).toBeVisible();
+		await expect(
+			page.getByRole('group', { name: 'Windows PowerShell install command', exact: true })
+		).toBeVisible();
+		// AI agent method: the prompt chip and its guide link.
+		const prompt = page.getByRole('group', { name: 'AI agent prompt', exact: true });
+		await expect(prompt).toBeVisible();
+		await expect(prompt.locator('code')).toHaveText(aiInstallPrompt);
+		await expect(page.getByRole('link', { name: 'Read the setup guide' })).toHaveAttribute(
+			'href',
+			links.provisioningGuide
+		);
+		// Equal visibility: on wide screens both panels share the row equally.
+		if (!testInfo.project.name.startsWith('mobile')) {
+			const panels = page.locator('.methods__panel');
+			const terminal = await panels.nth(0).boundingBox();
+			const agent = await panels.nth(1).boundingBox();
+			expect(terminal).not.toBeNull();
+			expect(agent).not.toBeNull();
+			expect(Math.abs(terminal!.width - agent!.width)).toBeLessThanOrEqual(1);
+			expect(Math.abs(terminal!.y - agent!.y)).toBeLessThanOrEqual(1);
+		}
+		// Released state: no pre-publication mention remains visible.
+		await expect(page.getByText('Nothing is published yet', { exact: false })).toHaveCount(0);
+		await expect(page.getByText('in preparation', { exact: false })).toHaveCount(0);
+		await expect(
+			page.getByText('Both methods end at the same guided setup.', { exact: false })
+		).toBeVisible();
+	});
+
+	test('copies the exact AI agent prompt, by keyboard', async ({ page, context }, testInfo) => {
+		// The centralized prompt matches the required text verbatim.
+		expect(aiInstallPrompt).toBe(EXPECTED_PROMPT);
+		const isWebKit = testInfo.project.name.includes('webkit');
+		if (!isWebKit) await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+		await page.goto(LANDING);
+		const group = page.getByRole('group', { name: 'AI agent prompt', exact: true });
+		const button = group.getByRole('button', { name: 'Copy AI agent prompt' });
+		// Keyboard activation: focus the button and press Enter.
+		await button.focus();
+		await expect(button).toBeFocused();
+		await page.keyboard.press('Enter');
+		await expect(group.getByText('Copied to clipboard.')).toBeVisible();
+		if (!isWebKit) {
+			const clipboardText = await page.evaluate(() => navigator.clipboard.readText());
+			expect(clipboardText).toBe(EXPECTED_PROMPT);
+		}
+	});
+
+	test('falls back to manual selection when the prompt copy is refused', async ({ page }) => {
+		await page.addInitScript(() => {
+			Object.defineProperty(navigator, 'clipboard', {
+				configurable: true,
+				value: {
+					writeText: () => Promise.reject(new DOMException('Permission denied', 'NotAllowedError'))
+				}
+			});
+		});
+		await page.goto(LANDING);
+		const group = page.getByRole('group', { name: 'AI agent prompt', exact: true });
+		await group.getByRole('button', { name: 'Copy AI agent prompt' }).click();
+		// Accessible feedback through the aria-live status.
+		await expect(group.getByText(/Clipboard unavailable/)).toBeVisible();
+		const selectedText = await page.evaluate(() => window.getSelection()?.toString() ?? '');
+		expect(selectedText).toBe(EXPECTED_PROMPT);
+	});
+
+	test('announces the Apache-2.0 code license and keeps the font licenses distinct', async ({
+		page
+	}) => {
+		await page.goto(LANDING);
+		// String matching normalizes whitespace, unlike a regex.
+		await expect(page.getByText('Code under', { exact: false })).toBeVisible();
+		await expect(page.getByRole('link', { name: 'Apache-2.0', exact: true })).toHaveAttribute(
+			'href',
+			links.license
+		);
+		await expect(
+			page.getByRole('link', { name: 'their own licenses', exact: true })
+		).toHaveAttribute('href', links.thirdPartyNotices);
+	});
+
+	test('centralized links point to the right repositories', async ({ page }, testInfo) => {
+		await page.goto(LANDING);
+		await expect(
+			page.getByRole('link', { name: 'mistral-review/workflow', exact: true })
+		).toHaveAttribute('href', links.workflow);
+		await expect(
+			page.getByRole('link', { name: 'mistral-review/cli', exact: true })
+		).toHaveAttribute('href', links.cli);
+		await expect(
+			page.getByRole('link', { name: 'mistral-review/landing', exact: true })
+		).toHaveAttribute('href', links.landing);
+		// The source calls to action point to the organization, as in the
+		// design mockup (data-link="org").
+		// On mobile the header navigation is collapsed: open the menu first,
+		// because role selectors do not match hidden elements.
+		if (testInfo.project.name.startsWith('mobile')) {
+			await page.getByRole('button', { name: 'Menu' }).click();
+		}
+		await expect(page.getByRole('link', { name: 'Source code' })).toHaveAttribute(
+			'href',
+			links.org
+		);
+		await expect(page.getByRole('link', { name: 'Read the source' })).toHaveAttribute(
+			'href',
+			links.org
+		);
+	});
+
+	test('links to the real public demo review', async ({ page }) => {
+		await page.goto(LANDING);
+		await expect(page.getByRole('link', { name: 'Demo pull request (public)' })).toHaveAttribute(
+			'href',
+			links.demoPullRequest
+		);
+		await expect(
+			page.getByRole('link', { name: /General review summary on GitHub/ })
+		).toHaveAttribute('href', links.demoGeneralSummary);
+		await expect(
+			page.getByRole('link', { name: /Security review summary on GitHub/ })
+		).toHaveAttribute('href', links.demoSecuritySummary);
+		// The inline finding of line 290, not the README one.
+		await expect(page.getByRole('link', { name: /Full comment on GitHub/ })).toHaveAttribute(
+			'href',
+			links.demoInlineFinding
+		);
+		expect(links.demoInlineFinding).toContain('discussion_r5089954225');
+	});
+
+	test('has no horizontal overflow', async ({ page }) => {
+		await page.goto(LANDING);
+		const hasOverflow = await page.evaluate(
+			() => document.documentElement.scrollWidth > document.documentElement.clientWidth
+		);
+		expect(hasOverflow).toBe(false);
+	});
+
+	test('copy button writes the command to the clipboard and confirms it', async ({
+		page,
+		context
+	}, testInfo) => {
+		// WebKit does not support clipboard permissions in Playwright: the
+		// write still works with the user gesture of the click, but the
+		// read-back cannot be granted, so it is only asserted elsewhere.
+		const isWebKit = testInfo.project.name.includes('webkit');
+		if (!isWebKit) await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+		await page.goto(LANDING);
+		const group = page.getByRole('group', { name: 'setup command', exact: true });
+		await group.getByRole('button', { name: 'Copy setup command' }).click();
+		await expect(group.getByText('Copied to clipboard.')).toBeVisible();
+		if (!isWebKit) {
+			const clipboardText = await page.evaluate(() => navigator.clipboard.readText());
+			expect(clipboardText).toBe(cli.commands.setup);
+		}
+		// The install scripts copy too, from the static /landing/ site.
+		for (const [name, command] of [
+			['Linux and macOS install', cli.commands.installShell],
+			['Windows PowerShell install', cli.commands.installPowerShell]
+		] as const) {
+			const installGroup = page.getByRole('group', { name: `${name} command`, exact: true });
+			await installGroup.getByRole('button', { name: `Copy ${name} command` }).click();
+			await expect(installGroup.getByText('Copied to clipboard.')).toBeVisible();
+			if (!isWebKit) {
+				const clipboardText = await page.evaluate(() => navigator.clipboard.readText());
+				expect(clipboardText).toBe(command);
+			}
+		}
+	});
+
+	test('falls back to manual selection when the clipboard is refused', async ({ page }) => {
+		await page.addInitScript(() => {
+			Object.defineProperty(navigator, 'clipboard', {
+				configurable: true,
+				value: {
+					writeText: () => Promise.reject(new DOMException('Permission denied', 'NotAllowedError'))
+				}
+			});
+		});
+		await page.goto(LANDING);
+		const group = page.getByRole('group', { name: 'setup command', exact: true });
+		await group.getByRole('button', { name: 'Copy setup command' }).click();
+		await expect(group.getByText(/Clipboard unavailable/)).toBeVisible();
+		const selectedText = await page.evaluate(() => window.getSelection()?.toString() ?? '');
+		expect(selectedText).toBe(cli.commands.setup);
+	});
+
+	test('is keyboard navigable with a visible focus indicator', async ({ page }, testInfo) => {
+		await page.goto(LANDING);
+		// WebKit follows the Safari default: plain Tab only reaches form
+		// controls and scrollable regions. Option+Tab (Alt+Tab) is Safari's
+		// full-keyboard-access modifier and tabs through links and buttons.
+		const tabKey = testInfo.project.name.includes('webkit') ? 'Alt+Tab' : 'Tab';
+		await page.keyboard.press(tabKey);
+		const firstStop = await page.evaluate(() => {
+			const el = document.activeElement;
+			if (!(el instanceof HTMLElement)) return null;
+			const style = getComputedStyle(el);
+			return {
+				tag: el.tagName,
+				outlineStyle: style.outlineStyle,
+				outlineWidth: style.outlineWidth
+			};
+		});
+		expect(firstStop).not.toBeNull();
+		expect(['A', 'BUTTON']).toContain(firstStop?.tag);
+		expect(firstStop?.outlineStyle).not.toBe('none');
+		expect(Number.parseFloat(firstStop?.outlineWidth ?? '0')).toBeGreaterThan(0);
+	});
+
+	test('skip link moves focus to the main content', async ({ page }, testInfo) => {
+		await page.goto(LANDING);
+		const tabKey = testInfo.project.name.includes('webkit') ? 'Alt+Tab' : 'Tab';
+		await page.keyboard.press(tabKey);
+		await expect(page.getByRole('link', { name: 'Skip to content' })).toBeFocused();
+		await page.keyboard.press('Enter');
+		await expect(page.locator('#main')).toBeFocused();
+	});
+
+	test('mobile menu opens, closes with Escape and returns focus', async ({ page }, testInfo) => {
+		await page.goto(LANDING);
+		const button = page.getByRole('button', { name: 'Menu' });
+		const nav = page.getByRole('navigation', { name: 'Main' });
+		if (!testInfo.project.name.startsWith('mobile')) {
+			// On wide screens the links are always visible, without the button.
+			await expect(button).toBeHidden();
+			await expect(nav).toBeVisible();
+			return;
+		}
+		await expect(button).toBeVisible();
+		await expect(button).toHaveAttribute('aria-expanded', 'false');
+		await expect(nav).toBeHidden();
+		await button.click();
+		await expect(button).toHaveAttribute('aria-expanded', 'true');
+		await expect(nav).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(button).toHaveAttribute('aria-expanded', 'false');
+		await expect(nav).toBeHidden();
+		await expect(button).toBeFocused();
+		// A link closes the menu too.
+		await button.click();
+		await nav.getByRole('link', { name: 'Setup' }).click();
+		await expect(button).toHaveAttribute('aria-expanded', 'false');
+	});
+
+	test('custom bot name updates the mention comments', async ({ page }) => {
+		await page.goto(LANDING);
+		const input = page.getByLabel('Name of your GitHub App');
+		await expect(input).toHaveValue('my-team-review');
+		const review = page.getByRole('group', { name: 'review comment', exact: true });
+		const security = page.getByRole('group', { name: 'security comment', exact: true });
+		await expect(review.locator('code')).toHaveText('@my-team-review review');
+		await expect(security.locator('code')).toHaveText('@my-team-review security');
+		// GitHub turns an App name into its handle: lowercase, dashes, no accents.
+		await input.fill('Mon Equipe Review!');
+		await expect(review.locator('code')).toHaveText('@mon-equipe-review review');
+		await expect(security.locator('code')).toHaveText('@mon-equipe-review security');
+		await input.fill('');
+		await expect(review.locator('code')).toHaveText('@your-bot review');
+	});
+
+	test('makes no external request and leaks no typed value', async ({ page }) => {
+		const requests: string[] = [];
+		page.on('request', (request) => requests.push(request.url()));
+		await page.goto(LANDING);
+		await page.getByLabel('Name of your GitHub App').fill('Secret Project Name');
+		// Copying the AI-agent prompt must not send it anywhere either.
+		await page.getByRole('button', { name: 'Copy AI agent prompt' }).click();
+		await page.waitForLoadState('networkidle');
+		expect(requests.length).toBeGreaterThan(0);
+		for (const url of requests) {
+			expect(url.startsWith(ORIGIN)).toBe(true);
+			expect(url).not.toContain('Secret');
+			expect(url).not.toContain('Help%20me');
+		}
+	});
+
+	test('loads every asset without an error response', async ({ page }) => {
+		const failures: string[] = [];
+		page.on('response', (response) => {
+			if (response.status() >= 400) failures.push(`${response.status()} ${response.url()}`);
+		});
+		await page.goto(LANDING);
+		await page.waitForLoadState('networkidle');
+		expect(failures).toEqual([]);
+	});
+
+	test('shows the released state and ignores release URL parameters', async ({ page }) => {
+		await page.goto(LANDING);
+		// Released: the pre-release strip is gone, the published hint shows.
+		await expect(page.getByRole('complementary', { name: 'Release status' })).toHaveCount(0);
+		await expect(page.getByText('Run it after', { exact: false })).toBeVisible();
+		await expect(page.getByRole('link', { name: 'downloading the CLI' })).toHaveAttribute(
+			'href',
+			links.cliReleases
+		);
+		// No outdated pre-publication mention remains visible.
+		await expect(page.getByText(/No release yet/)).toHaveCount(0);
+		await expect(page.getByText("isn't released", { exact: false })).toHaveCount(0);
+		// The experimental-deployment reserve stays visible.
+		await expect(page.getByText('--from-disk', { exact: false })).toBeVisible();
+		await expect(page.getByText('experimental in the Mistral CLI', { exact: false })).toBeVisible();
+		// No URL parameter simulates a different publication state.
+		await page.goto(`${LANDING}?release=none`);
+		await expect(page.getByRole('complementary', { name: 'Release status' })).toHaveCount(0);
+		await expect(page.getByText('Run it after', { exact: false })).toBeVisible();
+		// The page is indexable: no noindex robots meta anywhere.
+		await expect(page.locator('meta[name="robots"]')).toHaveCount(0);
+	});
+
+	test('diff excerpts are labelled, focusable regions', async ({ page }) => {
+		await page.goto(LANDING);
+		const diff = page.getByRole('region', {
+			name: 'Excerpt of test_workflow.py, lines 287 to 290'
+		});
+		await expect(diff).toHaveAttribute('tabindex', '0');
+		await diff.focus();
+		await expect(diff).toBeFocused();
+		await expect(
+			page.getByRole('region', { name: 'Invented code sample, lines 40 to 42' })
+		).toHaveAttribute('tabindex', '0');
+	});
+
+	test('keeps content, links and commands readable without JavaScript', async ({ browser }) => {
+		const context = await browser.newContext({
+			javaScriptEnabled: false,
+			baseURL: ORIGIN,
+			viewport: { width: 412, height: 915 }
+		});
+		try {
+			const page = await context.newPage();
+			await page.goto(LANDING);
+			await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+			// Without JavaScript the links stay visible and the menu button stays hidden.
+			await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();
+			await expect(page.getByRole('button', { name: 'Menu' })).toBeHidden();
+			// Copy buttons need JavaScript; the command text stays readable.
+			await expect(page.getByRole('button', { name: 'Copy setup command' })).toBeHidden();
+			await expect(
+				page.getByRole('group', { name: 'setup command', exact: true }).locator('code')
+			).toHaveText(cli.commands.setup);
+			// The FAQ toggles natively.
+			await page.getByText('Is this a Mistral product?').click();
+			await expect(page.getByText(/No\. It is an independent project/)).toBeVisible();
+		} finally {
+			await context.close();
+		}
+	});
+});

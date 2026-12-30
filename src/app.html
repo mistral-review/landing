@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<meta name="text-scale" content="scale" />
+		<meta
+			name="description"
+			content="Mention your own bot on a GitHub pull request. A Mistral model reviews the diff from your Mistral workspace, with no server in between."
+		/>
+		<meta name="theme-color" content="#FFAF01" />
+		<script>
+			// Progressive enhancement flag: without JavaScript this class is absent and
+			// every link, command and text stays visible and readable (see app.css).
+			document.documentElement.classList.add('js');
+		</script>
+		%sveltekit.head%
+	</head>
+	<body id="top" data-sveltekit-preload-data="hover">
+		<div style="display: contents">%sveltekit.body%</div>
+	</body>
+</html>
