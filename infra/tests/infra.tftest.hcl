@@ -16,16 +16,6 @@ mock_provider "scaleway" {
     }
   }
 
-  mock_data "scaleway_iam_api_key" {
-    defaults = {
-      application_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
-      user_id        = ""
-      created_at     = "2026-01-01T00:00:00Z"
-      updated_at     = "2026-01-01T00:00:00Z"
-      editable       = true
-    }
-  }
-
   mock_resource "scaleway_object_bucket" {
     defaults = {
       id         = "fr-par/mistral-review-landing"
@@ -96,33 +86,56 @@ mock_provider "scaleway" {
   }
 }
 
-# Shared variables: access_key is REQUIRED (fail-closed). Every test run
-# that plans must supply a dummy value.
-variables {
-  access_key = "SCWDummyAccessKeyForOfflineTests"
-}
+# application_id is REQUIRED (fail-closed): its default is an empty string
+# that always fails validation, so every test run that plans must supply a
+# dummy UUID explicitly. Each run sets its own value so the tests are
+# deterministic in every environment, including CI where TF_VAR_application_id
+# is set to a dummy UUID (run-level variables override environment variables).
 
 # ---------------------------------------------------------------------------
-# Test 0: access_key validation rejects empty string (fail-closed).
+# Test 0a: a missing application_id fails closed. An unset value resolves to
+# "" in practice — an unconfigured SCW_APPLICATION_ID repository variable
+# maps to an empty TF_VAR_application_id env var in Actions, and an unset
+# TF_VAR locally falls back to the empty default — so the test sets ""
+# explicitly (overriding any ambient env var) and expects the nonempty
+# validation to reject it.
 # ---------------------------------------------------------------------------
 
-run "reject_empty_access_key" {
+run "reject_missing_application_id" {
   command = plan
 
   variables {
-    access_key = ""
+    application_id = ""
   }
 
-  expect_failures = [var.access_key]
+  expect_failures = [var.application_id]
+}
+
+# ---------------------------------------------------------------------------
+# Test 0b: a malformed application_id (not a UUID) fails closed.
+# ---------------------------------------------------------------------------
+
+run "reject_malformed_application_id" {
+  command = plan
+
+  variables {
+    application_id = "not-a-uuid"
+  }
+
+  expect_failures = [var.application_id]
 }
 
 # ---------------------------------------------------------------------------
 # Test 1: all variables have valid defaults and the plan succeeds.
-# access_key is supplied via the file-level variables block above.
+# application_id is supplied as a dummy UUID (never a real identifier).
 # ---------------------------------------------------------------------------
 
 run "validate_full_plan" {
   command = plan
+
+  variables {
+    application_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+  }
 
   assert {
     condition     = scaleway_object_bucket.site.name == "mistral-review-landing"
@@ -222,14 +235,19 @@ run "validate_full_plan" {
 }
 
 # ---------------------------------------------------------------------------
-# Test 2: bucket policy always has 3 statements (fail-closed: access_key is
-# required, so admin statements are always present). Principal uses the
-# documented application_id: format (NOT project_id:), actions are specific
-# (NOT s3:*), and all actions are from the official Scaleway supported list.
+# Test 2: bucket policy always has 3 statements (fail-closed: application_id
+# is required, so admin statements are always present). Principal is exactly
+# application_id:<UUID> built from var.application_id (NOT project_id:, NOT
+# a looked-up user_id:), actions are specific (NOT s3:*), and all actions
+# are from the official Scaleway supported list.
 # ---------------------------------------------------------------------------
 
 run "verify_bucket_policy" {
   command = plan
+
+  variables {
+    application_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+  }
 
   assert {
     condition     = length(jsondecode(scaleway_object_bucket_policy.site.policy).Statement) == 3
@@ -257,10 +275,11 @@ run "verify_bucket_policy" {
     error_message = "Public read must apply to objects only (bucket/*), not the bucket itself."
   }
 
-  # Statement 1: admin bucket-level actions
+  # Statement 1: admin bucket-level actions — exact principal built from
+  # var.application_id in the documented application_id:<UUID> format.
   assert {
     condition     = jsondecode(scaleway_object_bucket_policy.site.policy).Statement[1].Principal.SCW == "application_id:aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
-    error_message = "Admin principal must use application_id: format (from scaleway_iam_api_key data source), NOT project_id:."
+    error_message = "Admin principal must be exactly application_id:<var.application_id> (the validated IAM application UUID), NOT project_id: and NOT a looked-up user_id:."
   }
 
   assert {
@@ -311,10 +330,10 @@ run "verify_bucket_policy" {
     error_message = "Admin bucket statement must include s3:DeleteBucket for destroy operations."
   }
 
-  # Statement 2: admin object-level actions
+  # Statement 2: admin object-level actions — same exact principal.
   assert {
     condition     = jsondecode(scaleway_object_bucket_policy.site.policy).Statement[2].Principal.SCW == "application_id:aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
-    error_message = "Admin objects statement must use the same application_id principal."
+    error_message = "Admin objects statement must use the same exact application_id:<UUID> principal as the bucket statement."
   }
 
   assert {
@@ -350,6 +369,10 @@ run "verify_bucket_policy" {
 run "verify_outputs" {
   command = plan
 
+  variables {
+    application_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+  }
+
   assert {
     condition     = output.site_bucket == "mistral-review-landing"
     error_message = "output.site_bucket should equal the default bucket name."
@@ -374,7 +397,8 @@ run "custom_domain" {
   command = plan
 
   variables {
-    domain_name = "example.com"
+    application_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+    domain_name    = "example.com"
   }
 
   assert {
@@ -401,6 +425,7 @@ run "custom_error_document" {
   command = plan
 
   variables {
+    application_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
     error_document = "404.html"
   }
 
@@ -412,5 +437,35 @@ run "custom_error_document" {
   assert {
     condition     = scaleway_object_bucket_website_configuration.site.error_document[0].key == "404.html"
     error_message = "Error document key should match the variable value."
+  }
+}
+
+# ---------------------------------------------------------------------------
+# Test 6: a custom application_id propagates into the exact bucket policy
+# principal — the admin principal is built from var.application_id, not
+# hardcoded and not looked up.
+# ---------------------------------------------------------------------------
+
+run "custom_application_id_principal" {
+  command = plan
+
+  variables {
+    application_id = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+  }
+
+  assert {
+    condition     = jsondecode(scaleway_object_bucket_policy.site.policy).Statement[1].Principal.SCW == "application_id:bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+    error_message = "Admin bucket statement principal must be application_id:<the custom var.application_id>."
+  }
+
+  assert {
+    condition     = jsondecode(scaleway_object_bucket_policy.site.policy).Statement[2].Principal.SCW == "application_id:bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+    error_message = "Admin objects statement principal must be application_id:<the custom var.application_id>."
+  }
+
+  # The public read statement is unaffected by the application_id.
+  assert {
+    condition     = jsondecode(scaleway_object_bucket_policy.site.policy).Statement[0].Principal == "*"
+    error_message = "Public read statement must keep Principal: * regardless of application_id."
   }
 }

@@ -43,8 +43,9 @@ jobs:
           SCW_STATE_BUCKET: ${{ vars.SCW_STATE_BUCKET }}
           SCW_DEFAULT_PROJECT_ID: ${{ vars.SCW_DEFAULT_PROJECT_ID }}
           SCW_DEFAULT_ORGANIZATION_ID: ${{ vars.SCW_DEFAULT_ORGANIZATION_ID }}
+          SCW_APPLICATION_ID: ${{ vars.SCW_APPLICATION_ID }}
         run: |
-          for name in SCW_STATE_BUCKET SCW_DEFAULT_PROJECT_ID SCW_DEFAULT_ORGANIZATION_ID; do
+          for name in SCW_STATE_BUCKET SCW_DEFAULT_PROJECT_ID SCW_DEFAULT_ORGANIZATION_ID SCW_APPLICATION_ID; do
             if [ -z "${!name}" ]; then
               echo "Deployment aborted: the repository variable $name is not set."
               exit 1
@@ -115,11 +116,14 @@ jobs:
     environment: production
     # Credentials are scoped to this job: the S3 backend reads the AWS
     # variables, the Scaleway provider reads the SCW variables.
-    # TF_VAR_access_key feeds the REQUIRED, fail-closed `access_key` variable
-    # of the infra stack: the bucket policy admin principal is looked up from
-    # it (scaleway_iam_api_key data source). Marked sensitive in OpenTofu, so
-    # it is redacted from plan/apply output. This job only — no other job or
-    # workflow receives it.
+    # SCW_ACCESS_KEY/SCW_SECRET_KEY stay secrets: they authenticate the
+    # provider and the S3 backend only. TF_VAR_application_id feeds the
+    # REQUIRED, fail-closed `application_id` variable of the infra stack:
+    # the bucket policy admin principal is built directly from it in the
+    # documented application_id:<UUID> format (no IAM API key lookup, so
+    # the IAM application needs no permission on the IAM API). It is a
+    # public identifier, mapped from the SCW_APPLICATION_ID repository
+    # variable — never a secret. This job only.
     env:
       AWS_ACCESS_KEY_ID: ${{ secrets.SCW_ACCESS_KEY }}
       AWS_SECRET_ACCESS_KEY: ${{ secrets.SCW_SECRET_KEY }}
@@ -128,7 +132,7 @@ jobs:
       SCW_SECRET_KEY: ${{ secrets.SCW_SECRET_KEY }}
       SCW_DEFAULT_PROJECT_ID: ${{ vars.SCW_DEFAULT_PROJECT_ID }}
       SCW_DEFAULT_ORGANIZATION_ID: ${{ vars.SCW_DEFAULT_ORGANIZATION_ID }}
-      TF_VAR_access_key: ${{ secrets.SCW_ACCESS_KEY }}
+      TF_VAR_application_id: ${{ vars.SCW_APPLICATION_ID }}
     outputs:
       site_bucket: ${{ steps.tofu-output.outputs.site_bucket }}
       pipeline_id: ${{ steps.tofu-output.outputs.pipeline_id }}
@@ -137,21 +141,27 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: 'Preflight: require nonempty credentials and access key'
-        # The infra stack fails closed without a valid access_key (required
-        # variable, no default): the bucket policy admin principal is looked
-        # up from it, and a missing value would lock the IAM principal out of
-        # the bucket (2023-04-17 implicit-deny). Abort before any tofu command
-        # runs. Only variable NAMES are printed, never values.
+      - name: 'Preflight: require nonempty credentials and a valid application ID UUID'
+        # The infra stack fails closed without a valid application_id
+        # (required variable, empty default fails validation): the bucket
+        # policy admin principal is built from it, and a missing value
+        # would lock the IAM application out of the bucket (2023-04-17
+        # implicit-deny). Abort before any tofu command runs, with an
+        # early UUID format check for a clear error. Only variable NAMES
+        # are printed, never values.
         run: |
           set -euo pipefail
-          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY SCW_ACCESS_KEY SCW_SECRET_KEY SCW_DEFAULT_PROJECT_ID TF_VAR_access_key; do
+          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY SCW_ACCESS_KEY SCW_SECRET_KEY SCW_DEFAULT_PROJECT_ID TF_VAR_application_id; do
             if [ -z "${!name}" ]; then
               echo "Deployment aborted: $name is empty. Check the production environment secrets and the repository variables."
               exit 1
             fi
           done
-          echo "Preflight passed: credentials and TF_VAR_access_key are all nonempty."
+          if ! echo "$TF_VAR_application_id" | grep -Eq '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'; then
+            echo "Deployment aborted: TF_VAR_application_id (repository variable SCW_APPLICATION_ID) is not a valid UUID."
+            exit 1
+          fi
+          echo "Preflight passed: credentials are nonempty and TF_VAR_application_id is a valid UUID."
 
       - name: Set up OpenTofu
         uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2

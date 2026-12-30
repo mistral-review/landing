@@ -16,31 +16,43 @@ variable "project_id" {
   default     = ""
 }
 
-variable "access_key" {
+variable "application_id" {
   description = <<-EOT
-    Scaleway access key (the public identifier, NOT the secret key) used to
-    look up the current IAM principal via the scaleway_iam_api_key data
-    source. The looked-up user_id or application_id is used as the admin
-    principal in the bucket policy admin statements.
+    UUID of the Scaleway IAM application that runs OpenTofu and the CI
+    file sync. Used directly as the admin principal of the bucket policy
+    admin statements, in the documented format
+    "application_id:<APPLICATION_ID>" — no IAM API key lookup is
+    performed, so the IAM application needs no permission on the IAM API.
 
-    REQUIRED (no default): this configuration fails closed. Without a valid
-    access_key, the bucket policy cannot include admin statements, and the
-    2023-04-17 implicit-deny model would lock the IAM principal running
-    OpenTofu out of all non-GetObject S3 actions on the bucket.
+    REQUIRED (fail-closed): the default is an empty string, which always
+    fails the validations below, so no plan or apply can succeed without
+    an explicit, well-formed UUID. Without it the bucket policy cannot
+    include admin statements, and the 2023-04-17 implicit-deny model
+    would lock the IAM application out of all non-GetObject S3 actions
+    on the bucket.
 
-    Set via TF_VAR_access_key from the SCW_ACCESS_KEY environment variable,
-    or directly in terraform.tfvars. Marked sensitive so it is redacted
-    from plan/apply output. The secret key is never read, stored, or
-    output by this configuration — the scaleway_iam_api_key data source
-    schema deletes secret_key entirely.
+    Set via TF_VAR_application_id (the deploy workflow maps it from the
+    SCW_APPLICATION_ID repository variable), or directly in
+    terraform.tfvars. This is a public identifier, not a secret: it is
+    embedded in the bucket policy, which is readable through the
+    Scaleway API. Never commit the real value — terraform.tfvars is
+    git-ignored.
   EOT
   type        = string
-  sensitive   = true
+  default     = ""
   nullable    = false
 
   validation {
-    condition     = length(var.access_key) > 0
-    error_message = "access_key must be a non-empty string. Set TF_VAR_access_key from SCW_ACCESS_KEY or add access_key to terraform.tfvars. This configuration fails closed: without a valid access_key the bucket policy cannot grant admin actions and the IAM principal would be locked out by the 2023-04-17 implicit-deny model."
+    condition     = length(var.application_id) > 0
+    error_message = "application_id must be a non-empty string. Set TF_VAR_application_id from the SCW_APPLICATION_ID repository variable or add application_id to terraform.tfvars. This configuration fails closed: without a valid application_id the bucket policy cannot grant admin actions and the IAM application would be locked out by the 2023-04-17 implicit-deny model."
+  }
+
+  validation {
+    condition = can(regex(
+      "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+      var.application_id
+    ))
+    error_message = "application_id must be a valid UUID (8-4-4-4-12 hexadecimal digits, e.g. \"11111111-2222-3333-4444-555555555555\"), the identifier of the Scaleway IAM application running OpenTofu. Found: \"${var.application_id}\"."
   }
 }
 
