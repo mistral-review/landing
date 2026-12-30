@@ -10,10 +10,11 @@
 <section class="setup" id="setup" aria-labelledby="setup-title">
 	<div class="wrap">
 		<div class="section-head">
-			<h2 id="setup-title">From download to first mention</h2>
+			<h2 id="setup-title">From install to first mention</h2>
 			<p>
-				Two ways to install the CLI — from your terminal or with your AI agent. Three moments then
-				need you in a browser, because only you can approve them.
+				Install the CLI first — from the hero above, or with one of the two methods below. Setup
+				then provisions everything else, with three moments that need you in a browser, because only
+				you can approve them.
 			</p>
 		</div>
 
@@ -31,7 +32,10 @@
 				<div class="methods__panel">
 					<h4>Terminal</h4>
 					<p>
-						Run the install command for your system, then <code>mistral-review setup</code>.
+						Run the install command for your system, then <code>
+							mistral-review setup --ui terminal
+						</code>
+						(see the setup modes below).
 					</p>
 					<p><b>Linux and macOS</b></p>
 					<CopyCommand command={cli.commands.installShell} name="Linux and macOS install" />
@@ -58,6 +62,89 @@
 			</div>
 		</div>
 
+		<div class="modes">
+			<h3 class="modes__title">Two ways to run setup</h3>
+			<p>
+				Once the CLI is installed, pick how setup talks to you. Both modes use the same provisioning
+				engine and open the browser only for the steps only it can do. Running
+				<code>mistral-review setup</code> without a flag is a shortcut that defaults to the web wizard.
+			</p>
+			<p class="modes__recommendation">
+				<b>On v0.1.0, prefer the terminal mode.</b> The web wizard has a known issue that can reject
+				legitimate form submissions (<code>forbidden: invalid origin or token</code>); the terminal
+				mode is not affected.
+			</p>
+			<div class="modes__grid">
+				<div class="modes__panel">
+					<h4>Terminal <span class="modes__default">recommended on v0.1.0</span></h4>
+					<CopyCommand command={cli.commands.setupUiTerminal} name="setup terminal" />
+					<p>
+						Prompts stay in your terminal. The browser still opens for the GitHub App registration
+						and the Mistral Studio secrets steps — only those need it. The GitHub callback runs on
+						the same loopback assistant either way.
+					</p>
+				</div>
+				<div class="modes__panel">
+					<h4>Web wizard</h4>
+					<CopyCommand command={cli.commands.setupUiWeb} name="setup web" />
+					<p>
+						A guided assistant opens in your browser on <code>127.0.0.1</code> — loopback only, on your
+						machine. It shows the workspace that will be billed and the review trigger costs before anything
+						is created.
+					</p>
+				</div>
+			</div>
+		</div>
+
+		<div class="auth">
+			<h3 class="auth__title">Two sign-ins, two jobs</h3>
+			<p>
+				Setup uses two separate Mistral credentials. They are not interchangeable, and neither one
+				is a runtime key.
+			</p>
+			<div class="auth__grid">
+				<div class="auth__panel">
+					<h4><code>mistral login</code> — who you are</h4>
+					<p>
+						Signs the Mistral CLI into your account. Setup reads the selected organization and
+						workspace from this session and deploys the worker through it. The workspace it shows
+						you is the one Mistral bills.
+					</p>
+					<p>
+						<ExternalLink
+							href={links.mistralDocs.cliQuickstart}
+							label="Mistral CLI"
+							lastWord="quickstart"
+						/>
+					</p>
+				</div>
+				<div class="auth__panel">
+					<h4><code>MISTRAL_API_KEY</code> — what setup may change</h4>
+					<p>
+						A temporary API key for the provisioning management calls only: webhooks, triggers and
+						secret bindings. Create one in the
+						<ExternalLink href={links.mistralDocs.apiKeys} label="Mistral" lastWord="Console" />,
+						with the Developer role on the target workspace. Setup reads it from the environment at
+						call time and never stores it. It is never sent to this site or any third party.
+					</p>
+				</div>
+			</div>
+			<p class="auth__runtime">
+				<b>At runtime, neither is used.</b> The worker runs inside your Mistral workspace and
+				authenticates to GitHub with your own App's secrets, stored by hand in the Mistral Studio
+				Secrets Manager. Mistral bills the workspace for model usage — the provisioning key is not a
+				billing key. Later management commands (<code>update</code>, <code>doctor</code>) may ask
+				for a fresh key.
+			</p>
+			<p class="auth__never">
+				<b>Never paste a key into this site, a chat or a command-line argument.</b> Set
+				<code>MISTRAL_API_KEY</code> in your own terminal before running setup, using your shell's
+				hidden input so the key value is not saved in your shell history. When setup is done, clear
+				it from the session: <code>unset MISTRAL_API_KEY</code> on Linux/macOS, or
+				<code>Remove-Item Env:MISTRAL_API_KEY</code> in PowerShell.
+			</p>
+		</div>
+
 		<div class="needs">
 			<h3 class="needs__title">Before you start</h3>
 			<div>
@@ -77,7 +164,12 @@
 						Pay-as-you-go turned on, or an Enterprise plan. A Pro, Max or Team subscription alone
 						can't host the worker.
 					</li>
-					<li>The Developer role in the workspace that will be billed, and an API key for it.</li>
+					<li>The Developer role in the workspace that will be billed.</li>
+					<li>
+						A temporary provisioning key from the
+						<ExternalLink href={links.mistralDocs.apiKeys} label="Mistral" lastWord="Console" />.
+						Setup uses it without storing it.
+					</li>
 				</ul>
 			</div>
 			<div>
@@ -85,11 +177,12 @@
 				<ul>
 					<li>Linux, macOS or Windows, with PowerShell on Windows.</li>
 					<li>
-						The <code>mistral</code> CLI, signed in with <code>mistral login</code> — the only tool setup
-						runs.
+						The <code>mistral</code> CLI, signed in with <code>mistral login</code> — setup reads the
+						target workspace from this session and deploys through it.
 					</li>
 					<li>
-						Your API key in <code>MISTRAL_API_KEY</code>. Setup uses it without storing it.
+						Your provisioning key set as <code>MISTRAL_API_KEY</code> in your own terminal, entered with
+						hidden input so it stays out of your shell history. Never typed into a website or a chat.
 					</li>
 				</ul>
 			</div>
@@ -99,10 +192,12 @@
 			<li>
 				<h3>Run setup</h3>
 				<p class="where where--local">On your computer</p>
-				<CopyCommand command={cli.commands.setup} name="first setup" />
+				<CopyCommand command={cli.commands.setupUiTerminal} name="first setup" />
 				<p>
-					It opens an assistant on your machine, checks your tools, then shows which workspace will
-					be billed. Nothing is created before you say yes.
+					On v0.1.0, use the terminal mode above. It checks your tools, shows which workspace will
+					be billed and what the review triggers cost, then creates nothing before you say yes.
+					Automatic reviews on every push stay off until you explicitly accept their cost — see
+					<a href="#cost">what Mistral bills</a>.
 				</p>
 				<AssistantPreview />
 			</li>
@@ -118,8 +213,9 @@
 				<h3>Store the secrets</h3>
 				<p class="where where--mistral">In your browser, in Mistral Studio</p>
 				<p>
-					Setup deploys the worker, which can take 15 minutes. Then you paste the secrets it lists
-					into the Secrets Manager, by hand.
+					On v0.1.0, setup deploys the worker, which can take 15 minutes, then lists the secrets to
+					paste into the Studio Secrets Manager by hand. Later CLI versions may provision these
+					secrets automatically.
 				</p>
 				<p>
 					The deploy uses <code>--from-disk</code>, a flag experimental in the Mistral CLI: if it
@@ -192,6 +288,73 @@
 		padding-top: 1rem;
 	}
 
+	.modes {
+		display: grid;
+		gap: 1.5rem;
+		margin-top: 4rem;
+	}
+
+	.modes__grid {
+		display: grid;
+		gap: 2.5rem;
+	}
+
+	/* Same equal-width pattern as the install methods: both setup modes have
+	   equal visibility. */
+	.modes__panel {
+		display: grid;
+		gap: 0.75rem;
+		align-content: start;
+		min-width: 0;
+		border-top: var(--dot) solid var(--ink);
+		padding-top: 1rem;
+	}
+
+	.modes__default {
+		display: inline-block;
+		padding: 0 0.5rem;
+		background: var(--sand);
+		font: 700 0.875rem/1.5 var(--body);
+		vertical-align: middle;
+	}
+
+	.modes__recommendation {
+		max-width: 46rem;
+		padding: 1rem 1.25rem;
+		background: var(--wheat);
+	}
+
+	.auth {
+		display: grid;
+		gap: 1.5rem;
+		margin-top: 4rem;
+	}
+
+	.auth__grid {
+		display: grid;
+		gap: 2.5rem;
+	}
+
+	.auth__panel {
+		display: grid;
+		gap: 0.75rem;
+		align-content: start;
+		min-width: 0;
+		border-top: var(--dot) solid var(--ink);
+		padding-top: 1rem;
+	}
+
+	.auth__runtime,
+	.auth__never {
+		max-width: 46rem;
+		padding: 1rem 1.25rem;
+		background: var(--cream);
+	}
+
+	.auth__never {
+		background: var(--wheat);
+	}
+
 	.needs {
 		display: grid;
 		gap: 1.75rem 3rem;
@@ -199,6 +362,8 @@
 	}
 
 	.methods__title,
+	.modes__title,
+	.auth__title,
 	.needs__title,
 	.after__title {
 		font: 400 2rem/2.25rem var(--display);
@@ -280,7 +445,9 @@
 	}
 
 	@media (min-width: 60rem) {
-		.methods__grid {
+		.methods__grid,
+		.modes__grid,
+		.auth__grid {
 			grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 			gap: 3rem;
 		}

@@ -27,7 +27,7 @@ const EXPECTED_PROMPT =
 	'Help me install Mistral Review using https://github.com/mistral-review/cli/blob/main/docs/provisioning.md. Check my system, install the official CLI if needed, then guide me through setup. Ask before creating resources or incurring costs. Keep secrets out of chat and tell me what you verified.';
 
 test.describe('landing page', () => {
-	test('presents the product and the setup command on the first screen', async ({ page }) => {
+	test('presents the product and the install commands on the first screen', async ({ page }) => {
 		await page.goto(LANDING);
 		await expect(page).toHaveTitle(/Mistral Review/);
 		const title = page.getByRole('heading', {
@@ -35,8 +35,21 @@ test.describe('landing page', () => {
 			name: 'Pull request reviews from your own Mistral workspace'
 		});
 		await expect(title).toBeVisible();
-		// "setup command" also matches "first setup command" without exact.
-		await expect(page.getByRole('group', { name: 'setup command', exact: true })).toBeVisible();
+		// Installation is the primary hero CTA: both system install commands
+		// are shown directly, ahead of any setup step.
+		await expect(
+			page.getByRole('group', { name: 'install Linux and macOS command', exact: true })
+		).toBeVisible();
+		await expect(
+			page.getByRole('group', { name: 'install Windows PowerShell command', exact: true })
+		).toBeVisible();
+		// The setup-only command is no longer the primary instruction in the
+		// hero: it moved to the setup section, after install.
+		const hero = page.locator('.hero');
+		await expect(hero.getByRole('group', { name: 'setup command', exact: true })).toHaveCount(0);
+		await expect(hero.getByRole('group', { name: 'first setup command', exact: true })).toHaveCount(
+			0
+		);
 		// On mobile the header navigation is collapsed behind the menu button,
 		// so the always-visible hero link is asserted here.
 		await expect(page.getByRole('link', { name: 'Read the source' })).toBeVisible();
@@ -48,7 +61,7 @@ test.describe('landing page', () => {
 		expect(viewport).not.toBeNull();
 		for (const locator of [
 			page.getByRole('heading', { level: 1 }),
-			page.getByRole('group', { name: 'setup command', exact: true })
+			page.getByRole('group', { name: 'install Linux and macOS command', exact: true })
 		]) {
 			const box = await locator.boundingBox();
 			expect(box).not.toBeNull();
@@ -90,7 +103,7 @@ test.describe('landing page', () => {
 
 	test('lists the setup, update, doctor and uninstall commands', async ({ page }) => {
 		await page.goto(LANDING);
-		for (const name of ['setup', 'update', 'doctor', 'uninstall'] as const) {
+		for (const name of ['update', 'doctor', 'uninstall'] as const) {
 			const group = page.getByRole('group', { name: `${name} command`, exact: true });
 			await expect(group).toBeVisible();
 			await expect(group.locator('code')).toHaveText(cli.commands[name]);
@@ -99,10 +112,17 @@ test.describe('landing page', () => {
 		await expect(
 			page.getByRole('group', { name: 'update command', exact: true }).locator('code')
 		).toHaveText('mistral-review update --release-version X.Y.Z');
-		// The second setup command keeps its own accessible name.
+		// Both explicit setup modes are presented with their centralized commands.
+		await expect(
+			page.getByRole('group', { name: 'setup terminal command', exact: true }).locator('code')
+		).toHaveText(cli.commands.setupUiTerminal);
+		await expect(
+			page.getByRole('group', { name: 'setup web command', exact: true }).locator('code')
+		).toHaveText(cli.commands.setupUiWeb);
+		// The first setup step uses the terminal mode recommended on v0.1.0.
 		await expect(
 			page.getByRole('group', { name: 'first setup command', exact: true }).locator('code')
-		).toHaveText(cli.commands.setup);
+		).toHaveText(cli.commands.setupUiTerminal);
 	});
 
 	test('shows the install command of each system and its distribution channel', async ({
@@ -206,6 +226,72 @@ test.describe('landing page', () => {
 		await expect(group.getByText(/Clipboard unavailable/)).toBeVisible();
 		const selectedText = await page.evaluate(() => window.getSelection()?.toString() ?? '');
 		expect(selectedText).toBe(EXPECTED_PROMPT);
+	});
+
+	test('presents both setup modes after install, with the terminal callback explained', async ({
+		page
+	}) => {
+		await page.goto(LANDING);
+		// Both modes are explicit before starting (cli#9): web wizard and
+		// terminal, presented with equal visibility using centralized commands.
+		await expect(page.getByRole('heading', { name: 'Two ways to run setup' })).toBeVisible();
+		const web = page.getByRole('group', { name: 'setup web command', exact: true });
+		await expect(web.locator('code')).toHaveText(cli.commands.setupUiWeb);
+		const terminal = page.getByRole('group', { name: 'setup terminal command', exact: true });
+		await expect(terminal.locator('code')).toHaveText(cli.commands.setupUiTerminal);
+		// The bare `mistral-review setup` shortcut is mentioned as defaulting to web.
+		await expect(page.getByText(/shortcut that defaults to the web wizard/i)).toBeVisible();
+		// On v0.1.0 the terminal mode is recommended: the web wizard has a
+		// known form-submission issue (cli#6).
+		await expect(page.getByText(/prefer the terminal mode/i)).toBeVisible();
+		await expect(page.getByText(/forbidden: invalid origin or token/i)).toBeVisible();
+		// The terminal mode still opens the browser for the GitHub callback:
+		// the explanation says so explicitly.
+		await expect(
+			page.getByText(/browser still opens for the GitHub App registration/i)
+		).toBeVisible();
+		await expect(page.getByText(/loopback assistant either way/i)).toBeVisible();
+		// Both mode panels share the row equally on wide screens.
+		const panels = page.locator('.modes__panel');
+		await expect(panels).toHaveCount(2);
+	});
+
+	test('explains the two Mistral sign-ins and never solicits a key', async ({ page }) => {
+		await page.goto(LANDING);
+		// Two separate credentials, explained up front (cli#8).
+		await expect(page.getByRole('heading', { name: 'Two sign-ins, two jobs' })).toBeVisible();
+		await expect(page.getByText(/mistral login/, { exact: false }).first()).toBeVisible();
+		await expect(page.getByText(/MISTRAL_API_KEY/, { exact: false }).first()).toBeVisible();
+		// The provisioning key is temporary, read from the environment, never
+		// stored, and never sent to this site or a third party.
+		await expect(page.getByText(/never stores it/i)).toBeVisible();
+		await expect(page.getByText(/never sent to this site or any third party/i)).toBeVisible();
+		// Runtime credentials are explained separately: the worker uses the
+		// GitHub App secrets in the Studio Secrets Manager, not the key.
+		await expect(page.getByText(/At runtime, neither is used/i)).toBeVisible();
+		// A verified link to create the key in the Mistral Console.
+		await expect(
+			page.getByRole('link', { name: 'Mistral Console', exact: true }).first()
+		).toHaveAttribute('href', links.mistralDocs.apiKeys);
+		// The site never solicits a key: no input, textarea or form asks for one.
+		await expect(page.locator('input[type="password"]')).toHaveCount(0);
+		await expect(page.locator('input[name*="key" i]')).toHaveCount(0);
+		await expect(page.locator('textarea[name*="key" i]')).toHaveCount(0);
+		await expect(page.locator('form')).toHaveCount(0);
+		// The "never paste a key" warning is visible, with safe handling
+		// guidance: hidden input to keep the key out of shell history, and
+		// session cleanup commands that do not contain the key value.
+		await expect(page.getByText(/Never paste a key into this site/i)).toBeVisible();
+		await expect(page.getByText(/hidden input so the key value is not saved/i)).toBeVisible();
+		await expect(page.getByText(/unset MISTRAL_API_KEY/i)).toBeVisible();
+		// No raw-key command lines: no export with a key literal placeholder.
+		await expect(page.getByText(/export MISTRAL_API_KEY=/i)).toHaveCount(0);
+		await expect(page.getByText(/\$env:MISTRAL_API_KEY=/i)).toHaveCount(0);
+		// No unverified claims: no hidden prompt promise, no safe-resume
+		// guarantee, no verified revocation promise.
+		await expect(page.getByText(/hidden prompt/i)).toHaveCount(0);
+		await expect(page.getByText(/resume safely/i)).toHaveCount(0);
+		await expect(page.getByText(/revoke it once setup is done/i)).toHaveCount(0);
 	});
 
 	test('announces the Apache-2.0 code license and keeps the font licenses distinct', async ({
@@ -320,12 +406,12 @@ test.describe('landing page', () => {
 		const isWebKit = testInfo.project.name.includes('webkit');
 		if (!isWebKit) await context.grantPermissions(['clipboard-read', 'clipboard-write']);
 		await page.goto(LANDING);
-		const group = page.getByRole('group', { name: 'setup command', exact: true });
-		await group.getByRole('button', { name: 'Copy setup command' }).click();
+		const group = page.getByRole('group', { name: 'setup terminal command', exact: true });
+		await group.getByRole('button', { name: 'Copy setup terminal command' }).click();
 		await expect(group.getByText('Copied to clipboard.')).toBeVisible();
 		if (!isWebKit) {
 			const clipboardText = await page.evaluate(() => navigator.clipboard.readText());
-			expect(clipboardText).toBe(cli.commands.setup);
+			expect(clipboardText).toBe(cli.commands.setupUiTerminal);
 		}
 		// The install scripts copy too, from the static /landing/ site.
 		for (const [name, command] of [
@@ -352,11 +438,11 @@ test.describe('landing page', () => {
 			});
 		});
 		await page.goto(LANDING);
-		const group = page.getByRole('group', { name: 'setup command', exact: true });
-		await group.getByRole('button', { name: 'Copy setup command' }).click();
+		const group = page.getByRole('group', { name: 'setup terminal command', exact: true });
+		await group.getByRole('button', { name: 'Copy setup terminal command' }).click();
 		await expect(group.getByText(/Clipboard unavailable/)).toBeVisible();
 		const selectedText = await page.evaluate(() => window.getSelection()?.toString() ?? '');
-		expect(selectedText).toBe(cli.commands.setup);
+		expect(selectedText).toBe(cli.commands.setupUiTerminal);
 	});
 
 	test('is keyboard navigable with a visible focus indicator', async ({ page }, testInfo) => {
@@ -461,10 +547,11 @@ test.describe('landing page', () => {
 
 	test('shows the released state and ignores release URL parameters', async ({ page }) => {
 		await page.goto(LANDING);
-		// Released: the pre-release strip is gone, the hero points to the on-page setup.
+		// Released: the pre-release strip is gone, the hero shows the install
+		// commands and points to the on-page setup for the next step.
 		await expect(page.getByRole('complementary', { name: 'Release status' })).toHaveCount(0);
 		await expect(
-			page.getByRole('link', { name: 'Install with your terminal or AI agent', exact: true })
+			page.getByRole('link', { name: 'Continue to setup', exact: true })
 		).toHaveAttribute('href', '#setup');
 		await expect(page.getByText('Run it after', { exact: false })).toHaveCount(0);
 		// No outdated pre-publication mention remains visible.
@@ -477,7 +564,7 @@ test.describe('landing page', () => {
 		await page.goto(`${LANDING}?release=none`);
 		await expect(page.getByRole('complementary', { name: 'Release status' })).toHaveCount(0);
 		await expect(
-			page.getByRole('link', { name: 'Install with your terminal or AI agent', exact: true })
+			page.getByRole('link', { name: 'Continue to setup', exact: true })
 		).toHaveAttribute('href', '#setup');
 		// The page is indexable: no noindex robots meta anywhere.
 		await expect(page.locator('meta[name="robots"]')).toHaveCount(0);
@@ -510,10 +597,24 @@ test.describe('landing page', () => {
 			await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();
 			await expect(page.getByRole('button', { name: 'Menu' })).toBeHidden();
 			// Copy buttons need JavaScript; the command text stays readable.
-			await expect(page.getByRole('button', { name: 'Copy setup command' })).toBeHidden();
+			await expect(page.getByRole('button', { name: 'Copy setup terminal command' })).toBeHidden();
 			await expect(
-				page.getByRole('group', { name: 'setup command', exact: true }).locator('code')
-			).toHaveText(cli.commands.setup);
+				page.getByRole('group', { name: 'setup terminal command', exact: true }).locator('code')
+			).toHaveText(cli.commands.setupUiTerminal);
+			await expect(
+				page.getByRole('group', { name: 'setup web command', exact: true }).locator('code')
+			).toHaveText(cli.commands.setupUiWeb);
+			// The hero install commands are readable without JavaScript too.
+			await expect(
+				page
+					.getByRole('group', { name: 'install Linux and macOS command', exact: true })
+					.locator('code')
+			).toHaveText(cli.commands.installShell);
+			await expect(
+				page
+					.getByRole('group', { name: 'install Windows PowerShell command', exact: true })
+					.locator('code')
+			).toHaveText(cli.commands.installPowerShell);
 			// The FAQ toggles natively.
 			await page.getByText('Is this a Mistral product?').click();
 			await expect(page.getByText(/No\. It is an independent project/)).toBeVisible();
@@ -636,7 +737,7 @@ test.describe('landing page', () => {
 			csp!.split(';').find((directive) => directive.trim().startsWith('script-src '))
 		).not.toContain('unsafe-inline');
 		await expect(page.locator('html')).toHaveClass(/\bjs\b/);
-		await expect(page.getByRole('button', { name: 'Copy setup command' })).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Copy setup terminal command' })).toBeVisible();
 		await page.evaluate(() => document.fonts.ready);
 		await page.waitForLoadState('networkidle');
 		expect(violations).toEqual([]);
