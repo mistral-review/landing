@@ -6,6 +6,11 @@ import {
 	resolveBasePath,
 	SITE_DESCRIPTION,
 	SITE_TITLE,
+	SOCIAL_IMAGE_PATH,
+	SOCIAL_IMAGE_WIDTH,
+	SOCIAL_IMAGE_HEIGHT,
+	SOCIAL_IMAGE_ALT,
+	absoluteUrl,
 	targetOrigin
 } from '../src/lib/site';
 
@@ -534,18 +539,107 @@ test.describe('landing page', () => {
 			'content',
 			SITE_DESCRIPTION
 		);
-		await expect(page.locator('meta[name="twitter:card"]')).toHaveAttribute('content', 'summary');
+		await expect(page.locator('meta[name="twitter:card"]')).toHaveAttribute(
+			'content',
+			'summary_large_image'
+		);
 		await expect(page.locator('meta[name="description"]')).toHaveAttribute(
 			'content',
 			SITE_DESCRIPTION
 		);
-		// Structured data describes the same canonical URL.
+		const socialImage = absoluteUrl(BASE, SOCIAL_IMAGE_PATH);
+		expect(SITE_TITLE.length).toBeLessThanOrEqual(60);
+		await expect(page.locator('meta[property="og:image"]')).toHaveAttribute('content', socialImage);
+		await expect(page.locator('meta[property="og:image:alt"]')).toHaveAttribute(
+			'content',
+			SOCIAL_IMAGE_ALT
+		);
+		await expect(page.locator('meta[property="og:image:width"]')).toHaveAttribute(
+			'content',
+			String(SOCIAL_IMAGE_WIDTH)
+		);
+		await expect(page.locator('meta[property="og:image:height"]')).toHaveAttribute(
+			'content',
+			String(SOCIAL_IMAGE_HEIGHT)
+		);
+		await expect(page.locator('meta[name="twitter:image"]')).toHaveAttribute(
+			'content',
+			socialImage
+		);
+		await expect(page.locator('meta[name="twitter:site"]')).toHaveAttribute(
+			'content',
+			'@mistralreview'
+		);
+		await expect(page.locator('meta[name="twitter:creator"]')).toHaveAttribute(
+			'content',
+			'@mistralreview'
+		);
+		const social = page.getByRole('navigation', { name: 'Social media' });
+		for (const [label, url] of [
+			['X', links.social.x],
+			['LinkedIn', links.social.linkedin],
+			['Bluesky', links.social.bluesky]
+		]) {
+			await expect(social.getByRole('link', { name: label, exact: true })).toHaveAttribute(
+				'href',
+				url
+			);
+		}
+		// Structured data describes the same canonical URL and publisher.
 		const jsonLd = await page.locator('script[type="application/ld+json"]').textContent();
 		expect(jsonLd).not.toBeNull();
 		const data = JSON.parse(jsonLd!);
 		expect(data['@context']).toBe('https://schema.org');
-		expect(data['@type']).toBe('WebSite');
-		expect(data.url).toBe(CANONICAL);
+		const website = data['@graph'].find((node: { '@type': string }) => node['@type'] === 'WebSite');
+		const organization = data['@graph'].find(
+			(node: { '@type': string }) => node['@type'] === 'Organization'
+		);
+		expect(website.url).toBe(CANONICAL);
+		expect(website.publisher['@id']).toBe(organization['@id']);
+		expect(organization.sameAs).toEqual([links.org, ...Object.values(links.social)]);
+		expect(organization.logo).toBe(absoluteUrl(BASE, '/project-logo.png'));
+	});
+
+	test('serves the real social-card image and project logo', async ({ request }) => {
+		for (const [file, width, height] of [
+			[SOCIAL_IMAGE_PATH, SOCIAL_IMAGE_WIDTH, SOCIAL_IMAGE_HEIGHT],
+			['/project-logo.png', 256, 256]
+		] as const) {
+			const response = await request.get(`${BASE}${file}`);
+			expect(response.ok()).toBe(true);
+			expect(response.headers()['content-type']).toContain('image/png');
+			const png = await response.body();
+			expect(png.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
+			expect(png.readUInt32BE(16)).toBe(width);
+			expect(png.readUInt32BE(20)).toBe(height);
+		}
+	});
+
+	test('enforces a static CSP without blocking hydration, fonts or controls', async ({ page }) => {
+		const violations: string[] = [];
+		page.on('console', (message) => {
+			if (/content security policy|violates the following|refused to load/i.test(message.text()))
+				violations.push(message.text());
+		});
+		await page.goto(LANDING);
+		await expect(page.locator('meta[name="referrer"]')).toHaveAttribute(
+			'content',
+			'strict-origin-when-cross-origin'
+		);
+		const csp = await page
+			.locator('meta[http-equiv="content-security-policy" i]')
+			.getAttribute('content');
+		expect(csp).toContain("default-src 'self'");
+		expect(csp).toContain("object-src 'none'");
+		expect(csp).toContain("script-src 'self'");
+		expect(
+			csp!.split(';').find((directive) => directive.trim().startsWith('script-src '))
+		).not.toContain('unsafe-inline');
+		await expect(page.locator('html')).toHaveClass(/\bjs\b/);
+		await expect(page.getByRole('button', { name: 'Copy setup command' })).toBeVisible();
+		await page.evaluate(() => document.fonts.ready);
+		await page.waitForLoadState('networkidle');
+		expect(violations).toEqual([]);
 	});
 
 	test('serves a target-aware robots.txt and sitemap.xml', async ({ request }) => {

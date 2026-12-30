@@ -267,6 +267,27 @@ absolute `Sitemap:` line) and `sitemap.xml`. When both targets are live during
 the migration, decide explicitly which one stays indexed; at cutover the root
 build is the canonical one.
 
+## SEO and static-site security
+
+Both build targets emit their own canonical URL, `robots.txt` and `sitemap.xml`.
+The Open Graph and X preview use `static/social-card.png` (1200 × 630), with the
+project identity and public profiles centralized in `src/lib/links.ts`. The
+JSON-LD links a WebSite to the independent project Organization and its verified
+social profiles. The logo and preview reuse the site's existing artwork and
+bundled typography.
+
+The production HTML has a SvelteKit-generated, hash-based CSP meta tag and a
+`strict-origin-when-cross-origin` referrer meta policy. Inline scripts are not
+whitelisted wholesale; only same-origin scripts and the generated bootstrap
+hash are permitted. These are document-level controls, **not HTTP response
+headers**. The static Scaleway Object Storage / Edge Services setup has no
+verified response-header configuration for CSP, HSTS, X-Frame-Options or
+X-Content-Type-Options. Before adding those headers, confirm an edge/origin
+feature that actually emits them. S3 custom object metadata is not a substitute.
+HTTP-only protections such as HSTS and frame-ancestors cannot be implemented
+with HTML meta tags. Do not change the infrastructure or add a new proxy solely
+to satisfy crawler warnings without evaluating the operational trade-offs.
+
 ## Testing
 
 `pnpm test` builds the site, serves it at `http://localhost:4173/landing/` and runs

@@ -10,7 +10,11 @@ import { resolveBasePath } from './src/lib/site.ts';
 // The same base path applies in dev, preview and tests.
 const base = resolveBasePath(process.env.BASE_PATH);
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
+	build: {
+		// Keep bundled fonts on the same origin under the prerendered CSP.
+		assetsInlineLimit: (file) => (/\.woff2?$/i.test(file) ? false : undefined)
+	},
 	// Inject the base path into app code at build time (read through
 	// src/lib/target.ts): `$app/paths` no longer exposes `base` in
 	// SvelteKit 3, and the canonical/robots/sitemap URLs must follow the
@@ -33,9 +37,28 @@ export default defineConfig({
 				precompress: false,
 				strict: true
 			}),
+			// Static hosting cannot set response headers here. Kit emits a hash-based
+			// CSP meta tag for prerendered pages. Leave dev/HMR unrestricted.
+			...(command === 'build' && {
+				csp: {
+					mode: 'hash',
+					directives: {
+						'default-src': ['self'],
+						'script-src': ['self'],
+						'style-src': ['self', 'unsafe-inline'],
+						'img-src': ['self', 'data:'],
+						'font-src': ['self'],
+						'connect-src': ['self'],
+						'object-src': ['none'],
+						'base-uri': ['none'],
+						'form-action': ['none'],
+						'frame-src': ['none']
+					}
+				}
+			}),
 			paths: {
 				base
 			}
 		})
 	]
-});
+}));

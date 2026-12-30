@@ -34,7 +34,13 @@ export const DEFAULT_BASE_PATH: BasePath = '/landing';
 export const SITE_NAME = 'Mistral Review';
 
 /** Page title, shared by the document title and the social meta tags. */
-export const SITE_TITLE = 'Mistral Review: pull request reviews from your own Mistral workspace';
+export const SITE_TITLE = 'Mistral Review | AI Code Reviews for GitHub';
+
+export const SOCIAL_IMAGE_PATH = '/social-card.png';
+export const SOCIAL_IMAGE_ALT =
+	'Mistral Review: open-source GitHub pull request reviews in your own Mistral workspace';
+export const SOCIAL_IMAGE_WIDTH = 1200;
+export const SOCIAL_IMAGE_HEIGHT = 630;
 
 /** Meta description, shared by the document and the social meta tags. */
 export const SITE_DESCRIPTION =
