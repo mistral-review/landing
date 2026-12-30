@@ -43,13 +43,19 @@ When verifying changes, run both test targets: `pnpm test` and
   URL from `BASE_PATH` like the build does.
 - `scripts/`: Node scripts run by CI and the deploy workflow —
   `upload-site.mjs` (ordered S3 upload, `--dry-run` simulates),
-  `invalidate-edge.mjs` (Scaleway Edge Services purge API, `--dry-run`
-  simulates), `smoke-test.mjs` (HTTP smoke test), `validate-workflows.mjs`
-  (offline workflow lint).
-- `.github/workflows/`: `ci.yml` (verify + offline validation),
-  `deploy-pages.yml` (Pages fallback), `deploy-scaleway.yml` (production,
-  gated). See the README "Production deployment (Scaleway)" section for the
-  setup (environment `production`, repository variables) and the pipeline.
+  `invalidate-edge.mjs` (Scaleway Edge Services purge API, `--wait` polls the
+  purge status until completion with a bounded timeout, `--dry-run`
+  simulates), `smoke-test.mjs` (HTTP smoke test, bounded exponential-backoff
+  retries), `validate-workflows.mjs` (offline workflow lint).
+- `.github/workflows/`: `ci.yml` (verify + offline validation, including the
+  OpenTofu stack: `infra/` copied to a temp dir, then `tofu fmt -check`,
+  `tofu init -backend=false`, `tofu validate`, `tofu test` with the mocked
+  provider — no cloud contact), `deploy-pages.yml` (Pages fallback),
+  `deploy-scaleway.yml` (production, gated; the invalidate step waits for the
+  purge to complete and the smoke step retries with backoff to cover DNS/TLS
+  propagation on first deploy). See the README "Production deployment
+  (Scaleway)" section for the setup (environment `production`, repository
+  variables) and the pipeline.
 - `infra/`: OpenTofu stack managed by a parallel workstream — do not edit,
   format or stage it.
 

@@ -95,8 +95,11 @@ WebKit is also required for the full test matrix:
   first, HTML last, correct MIME and cache headers, never any delete);
   `--dry-run` simulates it offline.
 - `scripts/invalidate-edge.mjs` — Edge Services cache purge through the
-  official Scaleway API; `--dry-run` simulates it offline.
-- `scripts/smoke-test.mjs` — HTTP smoke test of a deployed (or local) site.
+  official Scaleway API; `--wait` polls the purge status until completion
+  (bounded); `--dry-run` simulates it offline.
+- `scripts/smoke-test.mjs` — HTTP smoke test of a deployed (or local) site,
+  with bounded exponential-backoff retries (DNS/TLS propagation on first
+  deploy).
 - `scripts/validate-workflows.mjs` — offline lint of the workflow files
   (pinned action SHAs, read-only top-level permissions, manual-dispatch-only
   deploy workflows, no secrets in build jobs, secrets only inside the
@@ -195,10 +198,17 @@ fallback is never affected):
    through the official Scaleway API
    (`POST /edge-services/v1beta1/purge-requests` with `X-Auth-Token`,
    body `{"pipeline_id": ..., "all": true}`; equivalent CLI:
-   `scw edge-services purge-request create pipeline-id=... all=true`).
+   `scw edge-services purge-request create pipeline-id=... all=true`), then
+   **waits for the purge to complete**: `--wait` polls
+   `GET /edge-services/v1beta1/purge-requests/<id>` every 5 s up to a bounded
+   10-minute timeout, failing fast on status `error` and failing the run if
+   the purge is not `done` in time.
 6. **smoke** — `scripts/smoke-test.mjs` fetches `site_url` and verifies a 2xx
    HTML response containing the site name and the canonical link
-   `https://mistral-review.com/`.
+   `https://mistral-review.com/`. Retries are bounded with exponential
+   backoff (5 s base, 30 s cap, 12 attempts, ~5 minutes total) so the first
+   deploy — where the apex DNS record and the managed TLS certificate can
+   take minutes to propagate — is covered before the run fails.
 
 Only the three cloud jobs declare `environment: production` and receive the
 secrets; the build job gets none. All actions are pinned to full commit SHAs,
@@ -213,8 +223,12 @@ workflows restricted to `workflow_dispatch` + main-ref validation + concurrency,
 no `secrets` context in build/validate jobs, secrets only in jobs declaring
 `environment: production`, and the required CI check name
 `Verify (format, types, build, tests)`. The CI verify job additionally builds
-the root variant, simulates both uploads and the cache purge (`--dry-run`), and
-smoke-tests the root build on a local preview server — all offline. Pull
+the root variant, simulates both uploads and the cache purge (`--dry-run`),
+smoke-tests the root build on a local preview server, and validates the
+OpenTofu stack fully offline: `infra/` is copied into a temp directory (so the
+partial S3 backend config and any local state stay untouched) and checked with
+`tofu fmt -check`, `tofu init -backend=false`, `tofu validate` and `tofu test`
+(mocked provider, no cloud contact, no paid call) — all offline. Pull
 requests never touch the cloud: the deploy workflow has no `push`/`pull_request`
 trigger at all.
 

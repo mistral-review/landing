@@ -51,6 +51,29 @@ jobs:
       - name: Validate workflow files (offline)
         run: node scripts/validate-workflows.mjs
 
+      - name: Set up OpenTofu
+        uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: 1.13.14
+          tofu_wrapper: false
+
+      - name: Validate the OpenTofu stack offline (fmt, init, validate, mock tests)
+        # Copy infra/ into a temp directory so the partial S3 backend config,
+        # the lockfile and any local state stay untouched. No cloud contact,
+        # no paid call: init skips the backend and the tests mock the provider.
+        run: |
+          set -euo pipefail
+          TMP_INFRA="$(mktemp -d)"
+          trap 'rm -rf "$TMP_INFRA"' EXIT
+          cp -R infra/. "$TMP_INFRA"/
+          rm -rf "$TMP_INFRA/.terraform"
+          rm -f "$TMP_INFRA"/*.tfstate "$TMP_INFRA"/*.tfstate.*
+          cd "$TMP_INFRA"
+          tofu fmt -check -diff
+          tofu init -backend=false -input=false
+          tofu validate
+          tofu test
+
       - name: Simulate the Pages build upload (offline dry run)
         run: node scripts/upload-site.mjs --dir build --bucket offline-validation.invalid --dry-run
 

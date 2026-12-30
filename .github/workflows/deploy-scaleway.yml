@@ -206,11 +206,14 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Purge the pipeline cache
+      - name: Purge the pipeline cache and wait for completion
         run: |
           node scripts/invalidate-edge.mjs \
             --pipeline-id "${{ needs.deploy-infra.outputs.pipeline_id }}" \
-            --all
+            --all \
+            --wait \
+            --wait-interval-ms 5000 \
+            --wait-timeout-ms 600000
 
   smoke:
     name: Smoke-test the production site
@@ -221,7 +224,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Verify the site serves the expected content
+        # Bounded retries with exponential backoff (5s base, 30s cap, 12
+        # attempts, ~5 minutes total): on the first deploy the apex DNS
+        # record and the managed TLS certificate can take minutes to
+        # propagate before HTTPS serves the site.
         run: |
           node scripts/smoke-test.mjs \
             --url "${{ needs.deploy-infra.outputs.site_url }}" \
-            --expect-canonical "https://mistral-review.com/"
+            --expect-canonical "https://mistral-review.com/" \
+            --retries 12 \
+            --retry-delay-ms 5000 \
+            --retry-max-delay-ms 30000

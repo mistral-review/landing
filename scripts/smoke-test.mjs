@@ -8,13 +8,18 @@
  *   node scripts/smoke-test.mjs --url https://mistral-review.com/
  *     [--expect-canonical https://mistral-review.com/]
  *     [--expect-text "Mistral Review"] [--retries 5] [--timeout-ms 10000]
+ *     [--retry-delay-ms 2000] [--retry-max-delay-ms 30000]
  *
- * Retries with a short backoff, so it can run immediately after a deployment
- * or against a locally started preview server. Exits non-zero on failure so
- * the deployment workflow fails safely.
+ * Retries with an exponential backoff (base --retry-delay-ms, doubled after
+ * each failure, capped at --retry-max-delay-ms), so it can run immediately
+ * after a deployment — including the first one, where DNS propagation and
+ * managed TLS certificate issuance can take minutes — or against a locally
+ * started preview server. The total wait is bounded by --retries and the
+ * delay cap. Exits non-zero on failure so the deployment workflow fails
+ * safely.
  */
 const USAGE =
-	'Usage: node scripts/smoke-test.mjs --url <url> [--expect-canonical <url>] [--expect-text <text>] [--retries <n>] [--timeout-ms <ms>]';
+	'Usage: node scripts/smoke-test.mjs --url <url> [--expect-canonical <url>] [--expect-text <text>] [--retries <n>] [--timeout-ms <ms>] [--retry-delay-ms <ms>] [--retry-max-delay-ms <ms>]';
 
 function fail(message) {
 	console.error(`smoke-test: error: ${message}`);
@@ -23,7 +28,13 @@ function fail(message) {
 }
 
 function parseArgs(argv) {
-	const args = { expectText: 'Mistral Review', retries: 5, timeoutMs: 10_000 };
+	const args = {
+		expectText: 'Mistral Review',
+		retries: 5,
+		timeoutMs: 10_000,
+		retryDelayMs: 2000,
+		retryMaxDelayMs: 30_000
+	};
 	for (let i = 0; i < argv.length; i++) {
 		const arg = argv[i];
 		if (arg.startsWith('--')) {
@@ -35,6 +46,8 @@ function parseArgs(argv) {
 			else if (key === 'expect-text') args.expectText = value;
 			else if (key === 'retries') args.retries = Number(value);
 			else if (key === 'timeout-ms') args.timeoutMs = Number(value);
+			else if (key === 'retry-delay-ms') args.retryDelayMs = Number(value);
+			else if (key === 'retry-max-delay-ms') args.retryMaxDelayMs = Number(value);
 			else fail(`unknown option ${arg}`);
 		} else fail(`unexpected argument ${arg}`);
 	}
@@ -55,6 +68,12 @@ if (url.protocol !== 'https:' && url.protocol !== 'http:') {
 }
 if (!Number.isInteger(args.retries) || args.retries < 1) fail('--retries must be >= 1');
 if (!Number.isFinite(args.timeoutMs) || args.timeoutMs <= 0) fail('--timeout-ms must be > 0');
+if (!Number.isFinite(args.retryDelayMs) || args.retryDelayMs <= 0) {
+	fail('--retry-delay-ms must be > 0');
+}
+if (!Number.isFinite(args.retryMaxDelayMs) || args.retryMaxDelayMs <= 0) {
+	fail('--retry-max-delay-ms must be > 0');
+}
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const failures = [];
@@ -90,7 +109,12 @@ for (let attempt = 1; attempt <= args.retries; attempt++) {
 	} catch (error) {
 		failures.push(`attempt ${attempt}: ${error.message}`);
 	}
-	if (attempt < args.retries) await sleep(2000);
+	if (attempt < args.retries) {
+		// Exponential backoff, capped: 1x, 2x, 4x, ... times the base delay,
+		// never above --retry-max-delay-ms. Bounded by --retries.
+		const delay = Math.min(args.retryDelayMs * 2 ** (attempt - 1), args.retryMaxDelayMs);
+		await sleep(delay);
+	}
 }
 
 console.error(`smoke-test: error: ${url} did not pass after ${args.retries} attempts:`);
