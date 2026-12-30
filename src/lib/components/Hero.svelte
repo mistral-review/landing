@@ -15,14 +15,27 @@
 				between.
 			</p>
 
-			<CopyCommand command={cli.commands.setup} name="setup" />
 			{#if !released}
 				<p class="hero__hint">
-					Run it once the CLI binary and the worker release are published. Neither is available yet.
+					The CLI and the worker release are not published yet. <a href={links.cliReleases}>
+						Follow CLI releases
+					</a> to know when installation opens.
 				</p>
 			{:else}
-				<p class="hero__hint">
-					<a class="hero__install" href="#setup">Install with your terminal or AI agent</a>
+				<div class="hero__install">
+					<h2 class="hero__install-title">Install the CLI</h2>
+					<p class="hero__os"><b>Linux and macOS</b></p>
+					<CopyCommand command={cli.commands.installShell} name="install Linux and macOS" />
+					<p class="hero__os"><b>Windows PowerShell</b></p>
+					<CopyCommand command={cli.commands.installPowerShell} name="install Windows PowerShell" />
+					<p class="hero__agent">
+						Prefer an AI agent? <a href="#setup">Copy the install prompt</a> and let it check your system
+						and guide you.
+					</p>
+				</div>
+
+				<p class="hero__next">
+					Already installed? <a class="hero__setup-link" href="#setup">Continue to setup</a>
 				</p>
 			{/if}
 
@@ -84,6 +97,24 @@
 		line-height: 1.5;
 	}
 
+	/* Installation is the primary call to action: both system commands are
+	   shown directly, without JavaScript, ahead of any setup step. */
+	.hero__install {
+		display: grid;
+		gap: 0.75rem;
+		justify-items: start;
+		width: 100%;
+	}
+
+	.hero__install-title {
+		font: 400 2rem/2.25rem var(--display);
+	}
+
+	.hero__os {
+		font-size: 1rem;
+		line-height: 1.4;
+	}
+
 	.hero :global(.copy-command) {
 		width: min(27rem, 100% - 2 * var(--dot));
 	}
@@ -92,14 +123,27 @@
 		min-height: 4rem;
 	}
 
-	.hero__hint {
-		margin-top: -0.75rem;
+	.hero__agent {
 		font-size: 1rem;
 		line-height: 1.4;
 	}
 
-	/* The install link is the primary next step, right under the command. */
-	.hero__install {
+	.hero__agent a {
+		font-weight: 700;
+	}
+
+	.hero__hint {
+		font-size: 1rem;
+		line-height: 1.4;
+	}
+
+	.hero__next {
+		font-size: 1rem;
+		line-height: 1.4;
+	}
+
+	/* The setup link is the next step after install, not the primary action. */
+	.hero__setup-link {
 		display: inline-block;
 		padding-block: 0.375rem;
 		font-size: 1.125rem;

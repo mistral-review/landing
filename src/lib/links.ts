@@ -91,7 +91,11 @@ export const links = {
 	mistralDocs: {
 		studioPricing: `${MISTRAL_DOCS}/admin/billing-usage/studio-pricing`,
 		spendingLimits: `${MISTRAL_DOCS}/admin/billing-usage/limits`,
-		zeroDataRetention: `${MISTRAL_DOCS}/admin/monitor-comply/zero-data-retention`
+		zeroDataRetention: `${MISTRAL_DOCS}/admin/monitor-comply/zero-data-retention`,
+		/** Where a Mistral API key is created (Mistral Console, signed in). */
+		apiKeys: 'https://console.mistral.ai/api-keys',
+		/** Mistral CLI install and `mistral login` sign-in. */
+		cliQuickstart: `${MISTRAL_DOCS}/studio/mistral-cli/quickstart`
 	},
 	issues: {
 		deployment: `${SOURCE}/issues/3`,
