@@ -18,15 +18,16 @@ mock_provider "scaleway" {
 
   mock_resource "scaleway_object_bucket" {
     defaults = {
-      id = "fr-par/mistral-review-landing-site"
+      id         = "fr-par/mistral-review-landing"
+      project_id = "11111111-1111-1111-1111-111111111111"
     }
   }
 
   mock_resource "scaleway_object_bucket_website_configuration" {
     defaults = {
-      id               = "fr-par/mistral-review-landing-site"
-      website_domain   = "mistral-review-landing-site.s3-website.fr-par.scw.cloud"
-      website_endpoint = "http://mistral-review-landing-site.s3-website.fr-par.scw.cloud"
+      id               = "fr-par/mistral-review-landing"
+      website_domain   = "s3-website.fr-par.scw.cloud"
+      website_endpoint = "mistral-review-landing.s3-website.fr-par.scw.cloud"
     }
   }
 
@@ -68,7 +69,7 @@ mock_provider "scaleway" {
     defaults = {
       id           = "55555555-5555-5555-5555-555555555555"
       type         = "dns"
-      default_fqdn = "mistral-review-landing.edge.scw.cloud"
+      default_fqdn = "mistral-review-landing.svc.edge.scw.cloud"
       created_at   = "2026-01-01T00:00:00Z"
       updated_at   = "2026-01-01T00:00:00Z"
     }
@@ -86,19 +87,19 @@ mock_provider "scaleway" {
 }
 
 # ---------------------------------------------------------------------------
-# Test 1: all variables have valid defaults and the plan succeeds
+# Test 1: all variables have valid defaults and the plan succeeds.
+# No variables are passed — every variable must have a usable default so
+# the CI workflow can run tofu plan/apply without a tfvars file.
 # ---------------------------------------------------------------------------
 
 run "validate_full_plan" {
   command = plan
 
-  variables {
-    site_bucket_name = "mistral-review-landing-site"
-  }
+  # No variables block: verify all defaults work.
 
   assert {
-    condition     = scaleway_object_bucket.site.name == "mistral-review-landing-site"
-    error_message = "Site bucket name should match the input variable."
+    condition     = scaleway_object_bucket.site.name == "mistral-review-landing"
+    error_message = "Site bucket name should default to mistral-review-landing."
   }
 
   assert {
@@ -146,9 +147,15 @@ run "validate_full_plan" {
     error_message = "DNS stage must point to the TLS stage."
   }
 
+  # Only the apex FQDN is attached — no unrequested www subdomain.
   assert {
-    condition     = length(scaleway_edge_services_dns_stage.main.fqdns) == 2
-    error_message = "DNS stage should list apex and www FQDNs."
+    condition     = length(scaleway_edge_services_dns_stage.main.fqdns) == 1
+    error_message = "DNS stage should list only the apex FQDN (no www)."
+  }
+
+  assert {
+    condition     = scaleway_edge_services_dns_stage.main.fqdns[0] == "mistral-review.com"
+    error_message = "DNS stage FQDN should be the apex domain."
   }
 
   assert {
@@ -166,31 +173,71 @@ run "validate_full_plan" {
     error_message = "Apex record must have an empty name (root record)."
   }
 
+  # ALIAS data must have exactly one trailing dot to match the Scaleway
+  # DNS API behavior and avoid a perpetual diff (the provider does not
+  # normalize ALIAS data in DiffSuppressFunc).
+  assert {
+    condition     = scaleway_domain_record.apex_alias.data == "mistral-review-landing.svc.edge.scw.cloud."
+    error_message = "ALIAS data must end with exactly one trailing dot."
+  }
+
   assert {
     condition     = scaleway_object_bucket_website_configuration.site.index_document[0].suffix == "index.html"
     error_message = "Index document should default to index.html."
   }
 
+  # error_document defaults to empty (SvelteKit build has no 404.html),
+  # so the dynamic block should produce zero error_document blocks.
   assert {
-    condition     = scaleway_object_bucket_website_configuration.site.error_document[0].key == "404.html"
-    error_message = "Error document should default to 404.html."
+    condition     = length(scaleway_object_bucket_website_configuration.site.error_document) == 0
+    error_message = "Error document should be omitted by default (no 404.html in SvelteKit build)."
   }
 }
 
 # ---------------------------------------------------------------------------
-# Test 2: outputs are correctly wired
+# Test 2: bucket policy has both public-read and project-admin statements
+# (2023-04-17 implicit deny requires explicit admin allow to avoid lockout).
+# ---------------------------------------------------------------------------
+
+run "verify_bucket_policy" {
+  command = plan
+
+  assert {
+    condition     = length(jsondecode(scaleway_object_bucket_policy.site.policy).Statement) == 2
+    error_message = "Bucket policy must have exactly 2 statements (public read + project admin)."
+  }
+
+  assert {
+    condition     = jsondecode(scaleway_object_bucket_policy.site.policy).Version == "2023-04-17"
+    error_message = "Bucket policy must use Version 2023-04-17."
+  }
+
+  assert {
+    condition     = jsondecode(scaleway_object_bucket_policy.site.policy).Statement[0].Principal == "*"
+    error_message = "First statement must grant public read (Principal: *)."
+  }
+
+  assert {
+    condition     = jsondecode(scaleway_object_bucket_policy.site.policy).Statement[0].Action == ["s3:GetObject"]
+    error_message = "Public read statement must only allow s3:GetObject."
+  }
+
+  assert {
+    condition     = jsondecode(scaleway_object_bucket_policy.site.policy).Statement[1].Action == ["s3:*"]
+    error_message = "Project admin statement must allow s3:* to prevent IAM lockout."
+  }
+}
+
+# ---------------------------------------------------------------------------
+# Test 3: outputs are correctly wired
 # ---------------------------------------------------------------------------
 
 run "verify_outputs" {
   command = plan
 
-  variables {
-    site_bucket_name = "mistral-review-landing-site"
-  }
-
   assert {
-    condition     = output.site_bucket == "mistral-review-landing-site"
-    error_message = "output.site_bucket should equal the bucket name."
+    condition     = output.site_bucket == "mistral-review-landing"
+    error_message = "output.site_bucket should equal the default bucket name."
   }
 
   assert {
@@ -205,15 +252,14 @@ run "verify_outputs" {
 }
 
 # ---------------------------------------------------------------------------
-# Test 3: custom domain name propagates correctly
+# Test 4: custom domain name propagates correctly (apex only, no www)
 # ---------------------------------------------------------------------------
 
 run "custom_domain" {
   command = plan
 
   variables {
-    site_bucket_name = "mistral-review-landing-site"
-    domain_name      = "example.com"
+    domain_name = "example.com"
   }
 
   assert {
@@ -222,12 +268,34 @@ run "custom_domain" {
   }
 
   assert {
-    condition     = contains(scaleway_edge_services_dns_stage.main.fqdns, "example.com")
-    error_message = "DNS stage FQDNs should include the custom apex domain."
+    condition     = length(scaleway_edge_services_dns_stage.main.fqdns) == 1
+    error_message = "DNS stage should list only the apex FQDN for custom domains too."
   }
 
   assert {
-    condition     = contains(scaleway_edge_services_dns_stage.main.fqdns, "www.example.com")
-    error_message = "DNS stage FQDNs should include the www subdomain."
+    condition     = scaleway_edge_services_dns_stage.main.fqdns[0] == "example.com"
+    error_message = "DNS stage FQDN should be the custom apex domain."
+  }
+}
+
+# ---------------------------------------------------------------------------
+# Test 5: custom error document is wired when explicitly set
+# ---------------------------------------------------------------------------
+
+run "custom_error_document" {
+  command = plan
+
+  variables {
+    error_document = "404.html"
+  }
+
+  assert {
+    condition     = length(scaleway_object_bucket_website_configuration.site.error_document) == 1
+    error_message = "Error document block should be present when error_document is set."
+  }
+
+  assert {
+    condition     = scaleway_object_bucket_website_configuration.site.error_document[0].key == "404.html"
+    error_message = "Error document key should match the variable value."
   }
 }

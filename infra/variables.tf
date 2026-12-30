@@ -17,8 +17,9 @@ variable "project_id" {
 }
 
 variable "site_bucket_name" {
-  description = "Name of the Object Storage bucket that will host the static site files. Must be globally unique."
+  description = "Name of the Object Storage bucket that will host the static site files. Must be globally unique across all Scaleway Object Storage. Defaults to a deterministic name derived from the project; override if already taken."
   type        = string
+  default     = "mistral-review-landing"
 }
 
 variable "domain_name" {
@@ -57,9 +58,18 @@ variable "index_document" {
 }
 
 variable "error_document" {
-  description = "Object key served for 4xx/5xx errors (SPA-style 404 page)."
+  description = <<-EOT
+    Object key served for 4xx/5xx errors. Leave empty (default) to disable
+    the error document — Scaleway Object Storage then returns its default
+    XML error page.
+
+    The SvelteKit build (adapter-static with fallback: undefined and
+    strict: true) does NOT generate a 404.html by default. Only set this
+    variable if you have added a custom error page to the SvelteKit app
+    (e.g. a prerendered /404.html route) and the build output contains it.
+  EOT
   type        = string
-  default     = "404.html"
+  default     = ""
 }
 
 variable "tags" {

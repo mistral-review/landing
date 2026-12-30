@@ -30,22 +30,29 @@ https://mistral-review.com
               │  Object Storage      │
               │  bucket (private)    │
               │  website config:     │
-              │  index.html / 404.html│
+              │  index.html          │
+              │  (no error document) │
               └──────────────────────┘
 ```
 
-- **Bucket**: private, website configuration enabled (`index.html` + `404.html`).
-  Bucket policy grants `s3:GetObject` on objects only — no listing, no writes.
+- **Bucket**: private, website configuration enabled (`index.html`).
+  Bucket policy (Scaleway format `2023-04-17`) has two statements:
+  public `s3:GetObject` on objects only, plus full `s3:*` for the owning
+  project (required to avoid implicit-deny IAM lockout — see below).
 - **Pipeline chain**: DNS stage → TLS stage (managed Let's Encrypt cert) →
   Cache stage (fallback TTL 3600s) → Backend stage (S3 website origin).
+  Only the apex FQDN is attached to the DNS stage — no `www` subdomain.
 - **Head stage**: activates the pipeline; without it no traffic is served.
 - **DNS**: the existing zone for `mistral-review.com` is looked up read-only
   via `scaleway_domain_zone` data source. Only the apex `ALIAS` record is
   managed; all other records are preserved. No zone is created.
+  The ALIAS target includes a trailing dot to match the Scaleway DNS API
+  behavior and avoid a perpetual diff.
 
 ## Prerequisites
 
-- [OpenTofu](https://opentofu.org/) `>= 1.8.0`
+- [OpenTofu](https://opentofu.org/) `>= 1.10.0` (required for `use_lockfile`
+  in the S3 backend)
 - A Scaleway account with:
   - The domain `mistral-review.com` already registered and its DNS zone
     active (NS: `ns0.dom.scw.cloud` / `ns1.dom.scw.cloud`).
@@ -76,9 +83,9 @@ Never commit credentials. `terraform.tfvars` is git-ignored.
 ```bash
 cd landing/infra
 
-# 1. Copy and edit variables
+# 1. (Optional) Copy and edit variables — all variables have defaults,
+#    so this step can be skipped for the standard setup.
 cp terraform.tfvars.example terraform.tfvars
-#    Edit terraform.tfvars: set site_bucket_name (globally unique).
 
 # 2. Initialise with the remote state backend.
 #    The state bucket name is supplied here (partial backend config):
@@ -115,8 +122,9 @@ code. It must be supplied at `init` time via `-backend-config=bucket=...`.
 2. Apply a bucket policy that restricts access to the IAM principal used by
    OpenTofu only (no `Principal: "*"`).
 3. Enable the `use_lockfile` flag (already set in `backend.tf`). Scaleway
-   Object Storage supports conditional writes since May 2026, providing
-   native state locking — no separate lock table needed.
+   Object Storage supports S3 conditional writes (`If-None-Match`), providing
+   native state locking — no separate lock table needed. Requires OpenTofu
+   >= 1.10.
 4. Run `tofu init -backend-config=bucket=mistral-review-tfstate`.
 
 **Locking / concurrency**: `use_lockfile = true` in `backend.tf` uses S3
@@ -137,6 +145,27 @@ permission sets scoped to the target project:
 For the **state bucket only**, a separate restrictive policy is recommended:
 read/write on the state bucket prefix only, no access to other buckets.
 
+### Bucket policy and implicit-deny lockout (2023-04-17)
+
+Scaleway Object Storage bucket policies with `Version: "2023-04-17"` use an
+**implicit-deny** model: any action not explicitly allowed by the bucket
+policy is denied for **all** principals — including the IAM user/application
+running OpenTofu — even if that principal has broad IAM permission sets.
+The only exception is the Organization owner.
+
+The bucket policy in `main.tf` therefore includes two statements:
+
+1. **`AllowPublicReadObjects`** — `s3:GetObject` on `bucket/*` for
+   `Principal: "*"`. This is the minimum needed for the S3 website endpoint
+   to serve files publicly. No `ListBucket`, no writes.
+2. **`AllowProjectAdmin`** — `s3:*` on the bucket and `bucket/*` for
+   `project_id:<project-id>`. This prevents the IAM principal running
+   OpenTofu (and the CI file-sync workflow) from being locked out of
+   `ListBucket`, `PutObject`, `DeleteObject`, `PutBucketPolicy`,
+   `GetBucketWebsite`, etc. Without this statement, the first `apply`
+   would succeed but all subsequent applies and file syncs would fail
+   with `AccessDenied`.
+
 ## Cutover constraints
 
 - **DNS propagation**: after `tofu apply` creates the apex ALIAS record, DNS
@@ -148,23 +177,34 @@ read/write on the state bucket prefix only, no access to other buckets.
 - **Origin exposure**: the S3 website endpoint (`bucket_website_endpoint`
   output) is directly accessible. Do not share it publicly; all traffic
   should go through Edge Services. The bucket policy prevents listing and
-  writing but objects are world-readable (required for static hosting).
+  writing by anonymous principals but objects are world-readable (required
+  for static hosting).
 - **No zone creation**: this configuration assumes the DNS zone already
   exists. If `data.scaleway_domain_zone.existing` fails, verify the domain
   and subdomain values in `terraform.tfvars`.
+- **Existing apex record**: if an ALIAS or CNAME record already exists at the
+  apex, `tofu apply` will attempt to add a second record. Scaleway DNS
+  requires ALIAS/CNAME records to be unique per name — remove the existing
+  record manually before applying, or import it into state.
 - **Site files**: this configuration does NOT upload site files. The CI/CD
-  workflow (managed separately) is responsible for syncing the `build/`
-  output to the bucket.
+  workflow (`.github/workflows/deploy-scaleway.yml`) is responsible for
+  syncing the `build/` output to the bucket.
+- **Error document**: the SvelteKit build (`adapter-static` with
+  `fallback: undefined` and `strict: true`) does **not** generate a
+  `404.html`. The `error_document` variable defaults to empty (no custom
+  error page; Scaleway returns its default XML error). To serve a custom
+  404 page, add a prerendered `/404.html` route to the SvelteKit app and
+  set `error_document = "404.html"`.
 
 ## Outputs
 
 | Output | Description |
 |---|---|
 | `site_bucket` | Name of the site bucket |
-| `pipeline_id` | Edge Services pipeline ID |
+| `pipeline_id` | Edge Services pipeline ID (UUID format) |
 | `site_url` | Public HTTPS URL (`https://mistral-review.com`) |
 | `pipeline_default_fqdn` | Default FQDN of the pipeline (ALIAS target) |
-| `bucket_website_endpoint` | Direct S3 website endpoint (do not share) |
+| `bucket_website_endpoint` | Direct S3 website endpoint hostname (do not share) |
 | `dns_zone_id` | ID of the looked-up existing DNS zone |
 
 ## Files
@@ -173,10 +213,10 @@ read/write on the state bucket prefix only, no access to other buckets.
 |---|---|
 | `versions.tf` | OpenTofu + provider version constraints |
 | `providers.tf` | Scaleway provider configuration |
-| `backend.tf` | S3 remote state (partial config) |
-| `variables.tf` | Input variables |
-| `main.tf` | Bucket, pipeline, and all Edge Services stages |
+| `backend.tf` | S3 remote state (partial config, `use_lockfile`) |
+| `variables.tf` | Input variables (all have defaults) |
+| `main.tf` | Bucket, bucket policy, pipeline, and all Edge Services stages |
 | `dns.tf` | DNS zone data source + apex ALIAS record |
 | `outputs.tf` | Stack outputs |
-| `tests/infra.tftest.hcl` | Offline tests with mocked provider |
+| `tests/infra.tftest.hcl` | Offline tests with mocked provider (5 test runs) |
 | `terraform.tfvars.example` | Example variable values |

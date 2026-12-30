@@ -22,21 +22,40 @@ resource "scaleway_object_bucket_website_configuration" "site" {
     suffix = var.index_document
   }
 
-  error_document {
-    key = var.error_document
+  # error_document is only set when var.error_document is non-empty.
+  # The SvelteKit build (adapter-static, fallback: undefined) does not
+  # generate a 404.html, so the default is to omit the error document.
+  dynamic "error_document" {
+    for_each = var.error_document != "" ? [var.error_document] : []
+    content {
+      key = error_document.value
+    }
   }
 }
 
-# Allow public read on objects only (not bucket listing, not writes).
-# This is the minimum needed for the S3 website endpoint to serve files.
-# The bucket itself remains private: no ListBucket, no PutObject, no DeleteObject.
+# Bucket policy (Scaleway format 2023-04-17).
+#
+# IMPORTANT: with Version 2023-04-17, Scaleway Object Storage uses an
+# implicit-deny model. Any action not explicitly allowed by this policy is
+# denied for ALL principals, including the IAM user/application running
+# OpenTofu — even if that principal has broad IAM permission sets.
+# The only exception is the Organization owner.
+#
+# This policy therefore has two statements:
+#   1. AllowPublicReadObjects — public s3:GetObject on objects only, the
+#      minimum needed for the S3 website endpoint to serve files.
+#   2. AllowProjectAdmin — full s3:* for the project that owns the bucket,
+#      so the IAM principal running OpenTofu (and the CI sync workflow)
+#      retains ListBucket, PutObject, DeleteObject, PutBucketPolicy, etc.
+#      Without this statement the first apply would lock out all subsequent
+#      applies and file syncs.
 resource "scaleway_object_bucket_policy" "site" {
   bucket     = scaleway_object_bucket.site.name
   project_id = var.project_id != "" ? var.project_id : null
 
   policy = jsonencode({
     Version = "2023-04-17"
-    Id      = "PublicReadObjectsOnly"
+    Id      = "SiteBucketPolicy"
     Statement = [
       {
         Sid       = "AllowPublicReadObjects"
@@ -44,6 +63,18 @@ resource "scaleway_object_bucket_policy" "site" {
         Principal = "*"
         Action    = ["s3:GetObject"]
         Resource  = ["${scaleway_object_bucket.site.name}/*"]
+      },
+      {
+        Sid    = "AllowProjectAdmin"
+        Effect = "Allow"
+        Principal = {
+          SCW = "project_id:${scaleway_object_bucket.site.project_id}"
+        }
+        Action = ["s3:*"]
+        Resource = [
+          scaleway_object_bucket.site.name,
+          "${scaleway_object_bucket.site.name}/*",
+        ]
       },
     ]
   })
@@ -91,17 +122,18 @@ resource "scaleway_edge_services_tls_stage" "main" {
   managed_certificate = true
 }
 
-# --- DNS stage: attach custom FQDNs to the pipeline ---
-
+# --- DNS stage: attach the apex FQDN to the pipeline ---
+#
+# Only the apex domain is attached. No "www" subdomain is included because:
+#   - no DNS record exists for www.mistral-review.com
+#   - attaching an FQDN without a matching DNS record risks managed
+#     Let's Encrypt certificate provisioning failures for that FQDN
 resource "scaleway_edge_services_dns_stage" "main" {
   pipeline_id  = scaleway_edge_services_pipeline.main.id
   project_id   = var.project_id != "" ? var.project_id : null
   tls_stage_id = scaleway_edge_services_tls_stage.main.id
 
-  fqdns = [
-    var.domain_name,
-    "www.${var.domain_name}",
-  ]
+  fqdns = [var.domain_name]
 }
 
 # --- Head stage: activate the pipeline (without it, no traffic is served) ---

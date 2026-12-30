@@ -1,5 +1,6 @@
 terraform {
-  required_version = ">= 1.8.0"
+  # use_lockfile in the S3 backend requires OpenTofu >= 1.10.
+  required_version = ">= 1.10.0"
 
   required_providers {
     scaleway = {

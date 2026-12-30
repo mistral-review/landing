@@ -13,9 +13,10 @@
 #   AWS_ACCESS_KEY_ID       (set to your SCW_ACCESS_KEY)
 #   AWS_SECRET_ACCESS_KEY   (set to your SCW_SECRET_KEY)
 #
-# Locking is enabled via use_lockfile (Scaleway Object Storage supports
-# conditional writes since May 2026), providing native state locking
-# without a separate DynamoDB-style lock table.
+# Locking is enabled via use_lockfile (requires OpenTofu >= 1.10, see
+# versions.tf). Scaleway Object Storage supports S3 conditional writes
+# (If-None-Match), providing native state locking without a separate
+# DynamoDB-style lock table.
 
 terraform {
   backend "s3" {

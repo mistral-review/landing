@@ -22,11 +22,18 @@ data "scaleway_domain_zone" "existing" {
 # Apex ALIAS record: mistral-review.com -> <pipeline default FQDN>
 # This is the ONLY DNS record managed by this configuration.
 # All other records in the zone (MX, TXT, other subdomains, ...) are preserved.
+#
+# The Scaleway DNS API stores and returns ALIAS/CNAME targets as absolute FQDNs
+# with a trailing dot (e.g. "pipeline-id.svc.edge.scw.cloud."). The provider does
+# not normalize ALIAS data in its DiffSuppressFunc (unlike CNAME/NS/MX), so the
+# configured value must include exactly one trailing dot to avoid a perpetual
+# diff. See the provider's domain_record documentation example:
+#   data = "web.${var.dns_zone}."
 resource "scaleway_domain_record" "apex_alias" {
   dns_zone = data.scaleway_domain_zone.existing.id
   name     = "" # empty name = apex / root record
   type     = "ALIAS"
-  data     = trimsuffix(scaleway_edge_services_dns_stage.main.default_fqdn, ".")
+  data     = format("%s.", trimsuffix(scaleway_edge_services_dns_stage.main.default_fqdn, "."))
   ttl      = 3600
 
   project_id = var.project_id != "" ? var.project_id : null

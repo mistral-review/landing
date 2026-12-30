@@ -1,8 +1,9 @@
 # Copy this file to terraform.tfvars and adjust values.
 # terraform.tfvars is git-ignored; never commit real values.
 
-# Required: globally unique name for the site bucket.
-site_bucket_name = "mistral-review-landing-site"
+# Optional: globally unique name for the site bucket.
+# Default: "mistral-review-landing" (override if already taken).
+# site_bucket_name = "mistral-review-landing"
 
 # Optional overrides (defaults shown):
 # region                = "fr-par"
@@ -13,4 +14,4 @@ site_bucket_name = "mistral-review-landing-site"
 # pipeline_name         = "mistral-review-landing"
 # cache_fallback_ttl    = 3600
 # index_document        = "index.html"
-# error_document        = "404.html"
+# error_document        = ""              # empty = no custom error page (SvelteKit build has no 404.html)
