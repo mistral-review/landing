@@ -19,8 +19,18 @@ output "site_url" {
 }
 
 output "pipeline_default_fqdn" {
-  description = "Default FQDN assigned by Scaleway to the Edge Services DNS stage. Used as the ALIAS target for the apex record."
+  description = "API-computed default FQDN of the Edge Services DNS stage (raw provider attribute). Empty when custom FQDNs are attached to the stage (stage type managed/custom) — use pipeline_endpoint for the canonical endpoint actually used as the apex ALIAS target."
   value       = scaleway_edge_services_dns_stage.main.default_fqdn
+}
+
+output "pipeline_endpoint" {
+  description = "Canonical Edge Services endpoint used as the apex ALIAS target: the API-computed DNS stage default_fqdn when non-empty, otherwise the standard endpoint derived from the pipeline UUID (<pipeline-uuid>.svc.edge.scw.cloud). No trailing dot."
+  value       = local.pipeline_endpoint
+}
+
+output "apex_alias_target" {
+  description = "Exact data of the managed apex ALIAS record (pipeline_endpoint with exactly one trailing dot, as stored by the Scaleway DNS API)."
+  value       = local.apex_alias_target
 }
 
 output "bucket_website_endpoint" {
