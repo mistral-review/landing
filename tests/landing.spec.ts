@@ -1,10 +1,21 @@
 import { expect, test } from '@playwright/test';
 import { aiInstallPrompt, cli } from '../src/lib/commands';
 import { links } from '../src/lib/links';
+import {
+	canonicalUrl,
+	resolveBasePath,
+	SITE_DESCRIPTION,
+	SITE_TITLE,
+	targetOrigin
+} from '../src/lib/site';
 
-// The app is served from the /landing/ base path, like on GitHub Pages.
-const LANDING = '/landing/';
+// The app is served from the base path of the current build target, like in
+// production: /landing/ for the GitHub Pages project site (default), / for
+// the production root site (BASE_PATH=/). See src/lib/site.ts.
+const BASE = resolveBasePath(process.env.BASE_PATH);
+const LANDING = `${BASE}/`;
 const ORIGIN = 'http://localhost:4173';
+const CANONICAL = canonicalUrl(BASE);
 
 // The exact prompt required for the AI-agent install method, verbatim.
 const EXPECTED_PROMPT =
@@ -504,5 +515,50 @@ test.describe('landing page', () => {
 		} finally {
 			await context.close();
 		}
+	});
+
+	test('declares the canonical URL and social meta of the build target', async ({ page }) => {
+		await page.goto(LANDING);
+		// Each target canonicalizes to itself (see src/lib/site.ts): the Pages
+		// fallback to mistral-review.github.io/landing/, the production root
+		// build to mistral-review.com/.
+		await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', CANONICAL);
+		await expect(page.locator('meta[property="og:url"]')).toHaveAttribute('content', CANONICAL);
+		await expect(page.locator('meta[property="og:type"]')).toHaveAttribute('content', 'website');
+		await expect(page.locator('meta[property="og:site_name"]')).toHaveAttribute(
+			'content',
+			'Mistral Review'
+		);
+		await expect(page.locator('meta[property="og:title"]')).toHaveAttribute('content', SITE_TITLE);
+		await expect(page.locator('meta[property="og:description"]')).toHaveAttribute(
+			'content',
+			SITE_DESCRIPTION
+		);
+		await expect(page.locator('meta[name="twitter:card"]')).toHaveAttribute('content', 'summary');
+		await expect(page.locator('meta[name="description"]')).toHaveAttribute(
+			'content',
+			SITE_DESCRIPTION
+		);
+		// Structured data describes the same canonical URL.
+		const jsonLd = await page.locator('script[type="application/ld+json"]').textContent();
+		expect(jsonLd).not.toBeNull();
+		const data = JSON.parse(jsonLd!);
+		expect(data['@context']).toBe('https://schema.org');
+		expect(data['@type']).toBe('WebSite');
+		expect(data.url).toBe(CANONICAL);
+	});
+
+	test('serves a target-aware robots.txt and sitemap.xml', async ({ request }) => {
+		const robots = await request.get(`${LANDING}robots.txt`);
+		expect(robots.ok()).toBe(true);
+		const robotsBody = await robots.text();
+		expect(robotsBody).toContain('User-agent: *');
+		expect(robotsBody).toContain(`Sitemap: ${targetOrigin(BASE)}${BASE}/sitemap.xml`);
+
+		const sitemap = await request.get(`${LANDING}sitemap.xml`);
+		expect(sitemap.ok()).toBe(true);
+		expect(sitemap.headers()['content-type']).toContain('xml');
+		const sitemapBody = await sitemap.text();
+		expect(sitemapBody).toContain(`<loc>${CANONICAL}</loc>`);
 	});
 });

@@ -1,8 +1,23 @@
 import adapter from '@sveltejs/adapter-static';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vite';
+import { resolveBasePath } from './src/lib/site.ts';
+
+// Two build targets share this configuration (see src/lib/site.ts):
+// - default (BASE_PATH unset): the GitHub Pages project site under /landing/,
+//   https://mistral-review.github.io/landing/ — the manual fallback;
+// - BASE_PATH=/: the production root site, https://mistral-review.com/.
+// The same base path applies in dev, preview and tests.
+const base = resolveBasePath(process.env.BASE_PATH);
 
 export default defineConfig({
+	// Inject the base path into app code at build time (read through
+	// src/lib/target.ts): `$app/paths` no longer exposes `base` in
+	// SvelteKit 3, and the canonical/robots/sitemap URLs must follow the
+	// build target.
+	define: {
+		__SITE_BASE_PATH__: JSON.stringify(base)
+	},
 	plugins: [
 		sveltekit({
 			compilerOptions: {
@@ -19,9 +34,7 @@ export default defineConfig({
 				strict: true
 			}),
 			paths: {
-				// GitHub Pages project site: https://mistral-review.github.io/landing/
-				// The same base path applies in dev, preview and tests.
-				base: '/landing'
+				base
 			}
 		})
 	]

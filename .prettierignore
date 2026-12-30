@@ -13,3 +13,6 @@ pnpm-lock.yaml
 
 # Design mockup managed by a parallel workstream: never format or stage this folder
 design/
+
+# OpenTofu infrastructure managed by a parallel workstream: never format this folder
+infra/

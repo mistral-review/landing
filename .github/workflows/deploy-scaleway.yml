@@ -1,0 +1,259 @@
+name: Deploy production (Scaleway)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: 'Type exactly DEPLOY to apply infra/ with OpenTofu, upload the root build to Scaleway Object Storage, invalidate the Edge Services cache and smoke-test https://mistral-review.com. Any other value aborts the run before anything is built.'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scaleway-production
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Explicit validation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require the main branch
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "Deployment aborted: manual deployment is limited to the main branch (ref: $GITHUB_REF)."
+            exit 1
+          fi
+          echo "Ref check passed: $GITHUB_REF."
+
+      - name: Require the exact confirmation word
+        env:
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          if [ "$CONFIRMATION" != "DEPLOY" ]; then
+            echo "Deployment aborted: the confirmation input must be exactly DEPLOY."
+            exit 1
+          fi
+          echo "Explicit validation passed."
+
+      - name: Require the Scaleway variables
+        env:
+          SCW_STATE_BUCKET: ${{ vars.SCW_STATE_BUCKET }}
+          SCW_DEFAULT_PROJECT_ID: ${{ vars.SCW_DEFAULT_PROJECT_ID }}
+          SCW_DEFAULT_ORGANIZATION_ID: ${{ vars.SCW_DEFAULT_ORGANIZATION_ID }}
+        run: |
+          for name in SCW_STATE_BUCKET SCW_DEFAULT_PROJECT_ID SCW_DEFAULT_ORGANIZATION_ID; do
+            if [ -z "${!name}" ]; then
+              echo "Deployment aborted: the repository variable $name is not set."
+              exit 1
+            fi
+          done
+          echo "Required Scaleway variables are set."
+
+  build:
+    name: Build, verify and package the root site
+    needs: validate
+    runs-on: ubuntu-latest
+    # No secrets in this job: the build is reproducible from the commit alone.
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check formatting
+        run: pnpm format:check
+
+      - name: Type-check
+        run: pnpm check
+
+      - name: Install Playwright browsers (Chromium and WebKit)
+        run: pnpm exec playwright install --with-deps chromium webkit
+
+      - name: Run the browser tests against the Pages build (/landing/)
+        run: pnpm test
+
+      - name: Build the production root site
+        run: BASE_PATH=/ pnpm build
+
+      - name: Run the browser tests against the production root build
+        run: BASE_PATH=/ pnpm test
+
+      - name: Validate workflow files (offline)
+        run: node scripts/validate-workflows.mjs
+
+      - name: Simulate the S3 upload (offline dry run)
+        run: node scripts/upload-site.mjs --dir build --bucket offline-validation.invalid --dry-run
+
+      - name: Upload the immutable build artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          # One artifact per commit and attempt, never overwritten.
+          name: site-root-${{ github.sha }}-${{ github.run_attempt }}
+          path: build
+          retention-days: 3
+          if-no-files-found: error
+
+  deploy-infra:
+    name: Apply the OpenTofu stack (infra/)
+    needs: build
+    runs-on: ubuntu-latest
+    # The SCW secrets are scoped to the `production` GitHub environment:
+    # only jobs declaring it receive them. The build job never does.
+    environment: production
+    # Credentials are scoped to this job: the S3 backend reads the AWS
+    # variables, the Scaleway provider reads the SCW variables.
+    # TF_VAR_access_key feeds the REQUIRED, fail-closed `access_key` variable
+    # of the infra stack: the bucket policy admin principal is looked up from
+    # it (scaleway_iam_api_key data source). Marked sensitive in OpenTofu, so
+    # it is redacted from plan/apply output. This job only — no other job or
+    # workflow receives it.
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.SCW_ACCESS_KEY }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.SCW_SECRET_KEY }}
+      AWS_DEFAULT_REGION: fr-par
+      SCW_ACCESS_KEY: ${{ secrets.SCW_ACCESS_KEY }}
+      SCW_SECRET_KEY: ${{ secrets.SCW_SECRET_KEY }}
+      SCW_DEFAULT_PROJECT_ID: ${{ vars.SCW_DEFAULT_PROJECT_ID }}
+      SCW_DEFAULT_ORGANIZATION_ID: ${{ vars.SCW_DEFAULT_ORGANIZATION_ID }}
+      TF_VAR_access_key: ${{ secrets.SCW_ACCESS_KEY }}
+    outputs:
+      site_bucket: ${{ steps.tofu-output.outputs.site_bucket }}
+      pipeline_id: ${{ steps.tofu-output.outputs.pipeline_id }}
+      site_url: ${{ steps.tofu-output.outputs.site_url }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: 'Preflight: require nonempty credentials and access key'
+        # The infra stack fails closed without a valid access_key (required
+        # variable, no default): the bucket policy admin principal is looked
+        # up from it, and a missing value would lock the IAM principal out of
+        # the bucket (2023-04-17 implicit-deny). Abort before any tofu command
+        # runs. Only variable NAMES are printed, never values.
+        run: |
+          set -euo pipefail
+          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY SCW_ACCESS_KEY SCW_SECRET_KEY SCW_DEFAULT_PROJECT_ID TF_VAR_access_key; do
+            if [ -z "${!name}" ]; then
+              echo "Deployment aborted: $name is empty. Check the production environment secrets and the repository variables."
+              exit 1
+            fi
+          done
+          echo "Preflight passed: credentials and TF_VAR_access_key are all nonempty."
+
+      - name: Set up OpenTofu
+        uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: 1.13.14
+          tofu_wrapper: false
+
+      - name: Initialize the partial S3 backend
+        working-directory: infra
+        run: |
+          tofu init -input=false \
+            -backend-config="bucket=${{ vars.SCW_STATE_BUCKET }}" \
+            -backend-config="region=fr-par"
+
+      - name: Plan and apply the infrastructure
+        working-directory: infra
+        run: |
+          tofu plan -input=false -out=tfplan
+          tofu apply -input=false tfplan
+
+      - name: Read the stack outputs
+        id: tofu-output
+        working-directory: infra
+        run: |
+          set -euo pipefail
+          tofu output -json > tofu-outputs.json
+          for name in site_bucket pipeline_id site_url; do
+            value=$(jq -er ".$name.value" tofu-outputs.json)
+            if [ -z "$value" ]; then
+              echo "Deployment aborted: the OpenTofu output $name is empty."
+              exit 1
+            fi
+            echo "$name=$value" >> "$GITHUB_OUTPUT"
+          done
+
+  upload:
+    name: Upload the site to Scaleway Object Storage
+    needs: [build, deploy-infra]
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.SCW_ACCESS_KEY }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.SCW_SECRET_KEY }}
+      AWS_DEFAULT_REGION: fr-par
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download the immutable build artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: site-root-${{ github.sha }}-${{ github.run_attempt }}
+          path: build
+
+      - name: Verify the AWS CLI is available
+        run: aws --version
+
+      - name: Upload immutable assets first, then HTML
+        run: |
+          node scripts/upload-site.mjs \
+            --dir build \
+            --bucket "${{ needs.deploy-infra.outputs.site_bucket }}" \
+            --endpoint-url https://s3.fr-par.scw.cloud \
+            --region fr-par
+
+  invalidate:
+    name: Invalidate the Edge Services cache
+    needs: [deploy-infra, upload]
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      SCW_SECRET_KEY: ${{ secrets.SCW_SECRET_KEY }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Purge the pipeline cache and wait for completion
+        run: |
+          node scripts/invalidate-edge.mjs \
+            --pipeline-id "${{ needs.deploy-infra.outputs.pipeline_id }}" \
+            --all \
+            --wait \
+            --wait-interval-ms 5000 \
+            --wait-timeout-ms 600000
+
+  smoke:
+    name: Smoke-test the production site
+    needs: [deploy-infra, invalidate]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Verify the site serves the expected content
+        # Bounded retries with exponential backoff (5s base, 30s cap, 12
+        # attempts, ~5 minutes total): on the first deploy the apex DNS
+        # record and the managed TLS certificate can take minutes to
+        # propagate before HTTPS serves the site.
+        run: |
+          node scripts/smoke-test.mjs \
+            --url "${{ needs.deploy-infra.outputs.site_url }}" \
+            --expect-canonical "https://mistral-review.com/" \
+            --retries 12 \
+            --retry-delay-ms 5000 \
+            --retry-max-delay-ms 30000

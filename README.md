@@ -1,7 +1,15 @@
 # Mistral Review — landing site
 
 Static landing site for Mistral Review, built with SvelteKit (TypeScript, pnpm) and
-`@sveltejs/adapter-static`, published as a GitHub Pages project site under `/landing/`.
+`@sveltejs/adapter-static`. The same source builds two targets, selected at build
+time with the `BASE_PATH` environment variable (see `src/lib/site.ts`):
+
+- the **GitHub Pages project site** under `/landing/`
+  (`https://mistral-review.github.io/landing/`) — the default build and the manual
+  fallback, published by `.github/workflows/deploy-pages.yml`;
+- the **production root site** (`https://mistral-review.com/`, `BASE_PATH=/`),
+  published to Scaleway Object Storage behind an Edge Services pipeline by
+  `.github/workflows/deploy-scaleway.yml`.
 
 Phase 2 scope (design integration): the design mockup created in `design/` by a
 parallel workstream is integrated as native Svelte components — pixel art, local
@@ -18,24 +26,38 @@ pnpm dev # http://localhost:5173/landing/
 
 ## Scripts
 
-| Command             | Description                                            |
-| ------------------- | ------------------------------------------------------ |
-| `pnpm dev`          | Dev server, served from the `/landing/` base path      |
-| `pnpm build`        | Prerender the static site into `build/`                |
-| `pnpm preview`      | Serve the production build locally                     |
-| `pnpm check`        | `svelte-kit sync` + `svelte-check` type checking       |
-| `pnpm format`       | Format all files with Prettier                         |
-| `pnpm format:check` | Check formatting without writing                       |
-| `pnpm test`         | Playwright tests (desktop + mobile, Chromium + WebKit) |
-| `pnpm test:install` | Install the Chromium browser used by Playwright        |
+| Command                   | Description                                             |
+| ------------------------- | ------------------------------------------------------- |
+| `pnpm dev`                | Dev server, served from the `/landing/` base path       |
+| `pnpm build`              | Prerender the static site into `build/` (`/landing/`)   |
+| `pnpm build:root`         | Prerender the production root build (`BASE_PATH=/`)     |
+| `pnpm preview`            | Serve the production build locally                      |
+| `pnpm check`              | `svelte-kit sync` + `svelte-check` type checking        |
+| `pnpm format`             | Format all files with Prettier                          |
+| `pnpm format:check`       | Check formatting without writing                        |
+| `pnpm test`               | Playwright tests against the `/landing/` build          |
+| `pnpm test:root`          | Playwright tests against the root build (`BASE_PATH=/`) |
+| `pnpm test:install`       | Install the Chromium browser used by Playwright         |
+| `pnpm validate:workflows` | Offline lint of the GitHub Actions workflows            |
 
+`build:root`, `test:root` and the `BASE_PATH` variable use POSIX shell syntax
+(macOS, Linux, CI); on Windows set the environment variable another way.
 WebKit is also required for the full test matrix:
 `pnpm exec playwright install webkit`.
 
 ## Project structure
 
 - `vite.config.ts` — SvelteKit 3 configuration: `adapter-static` output into
-  `build/` and `paths.base = '/landing'`.
+  `build/` and `paths.base` resolved from `BASE_PATH` (`/landing` by default,
+  empty for the production root build). Also injects the base path into app
+  code through Vite `define` (`__SITE_BASE_PATH__`), because `$app/paths` no
+  longer exposes `base` in SvelteKit 3.
+- `src/lib/site.ts` — the two build targets, the base-path resolution and every
+  absolute-URL helper (canonical, Open Graph, robots.txt, sitemap.xml). Pure
+  module: safe to import from app code, Vite config and tests.
+- `src/lib/target.ts` — the base path of the current build, read from the
+  injected `__SITE_BASE_PATH__`. App code only; Node-side code uses
+  `resolveBasePath` from `site.ts` instead.
 - `src/lib/links.ts` — every external URL of the site, centralized so the
   migration to the `mistral-review` GitHub organization only requires editing
   this file. Also holds `released`, the single boolean that drives every
@@ -61,17 +83,44 @@ WebKit is also required for the full test matrix:
 - `static/licenses/` — the SIL Open Font License texts of the bundled Atkinson
   fonts, copied into `build/licenses/`; see `THIRD_PARTY_NOTICES.md`.
 - `src/routes/+page.svelte` — single landing page composing the sections.
+- `src/routes/robots.txt/+server.ts` and `src/routes/sitemap.xml/+server.ts` —
+  prerendered endpoints generating `build/robots.txt` and `build/sitemap.xml`
+  with target-aware absolute URLs (they replace the former static
+  `static/robots.txt`).
 - `tests/landing.spec.ts` + `playwright.config.ts` — Playwright tests run on
   four projects (desktop and mobile, Chromium and WebKit) against the
-  production build served at `/landing/`.
-- `.github/workflows/ci.yml` — verification on pushes to `main` and pull requests.
-- `.github/workflows/deploy-pages.yml` — Pages publication, `workflow_dispatch` only.
+  production build served at the base path of the current target
+  (`/landing/` by default, `/` with `BASE_PATH=/`).
+- `scripts/upload-site.mjs` — ordered S3 upload of a build (immutable assets
+  first, HTML last, correct MIME and cache headers, never any delete);
+  `--dry-run` simulates it offline.
+- `scripts/invalidate-edge.mjs` — Edge Services cache purge through the
+  official Scaleway API; `--wait` polls the purge status until completion
+  (bounded); `--dry-run` simulates it offline.
+- `scripts/smoke-test.mjs` — HTTP smoke test of a deployed (or local) site,
+  with bounded exponential-backoff retries (DNS/TLS propagation on first
+  deploy).
+- `scripts/validate-workflows.mjs` — offline lint of the workflow files
+  (pinned action SHAs, read-only top-level permissions, manual-dispatch-only
+  deploy workflows, no secrets in build jobs, secrets only inside the
+  `production` environment, `TF_VAR_access_key` from secrets in
+  `deploy-infra` only and as a dummy literal everywhere else, required CI
+  check name).
+- `.github/workflows/ci.yml` — verification on pushes to `main` and pull
+  requests, plus the offline deployment-pipeline validation.
+- `.github/workflows/deploy-pages.yml` — Pages publication, `workflow_dispatch`
+  only.
+- `.github/workflows/deploy-scaleway.yml` — production publication to
+  Scaleway, `workflow_dispatch` only, gated (see below).
+- `infra/` — the OpenTofu stack (Object Storage bucket, Edge Services
+  pipeline, DNS), managed by a parallel workstream; see `infra/README.md`.
 
 ## GitHub Pages
 
-The app is built with `paths.base = '/landing'` (see `vite.config.ts`), so the
-project site is served from `https://mistral-review.github.io/landing/`. The same
-base path applies in dev, in preview and in the Playwright `webServer`.
+The default build uses `paths.base = '/landing'` (BASE_PATH unset, see
+`vite.config.ts`), so the project site is served from
+`https://mistral-review.github.io/landing/`. The same base path applies in dev,
+in preview and in the Playwright `webServer`.
 
 Publication is manual only:
 
@@ -87,11 +136,139 @@ The publish job re-runs formatting, type checks, tests and the build before
 uploading the `build/` artifact. Optionally protect the `github-pages` environment
 with required reviewers for a second human validation.
 
+## Production deployment (Scaleway)
+
+The production site `https://mistral-review.com/` is built with `BASE_PATH=/`
+(root base path, canonical URL `https://mistral-review.com/`) and published by
+`.github/workflows/deploy-scaleway.yml`. The GitHub Pages site stays live and
+unchanged as the fallback: nothing in this workflow touches it, and rolling
+back means re-dispatching **Deploy GitHub Pages** (or simply doing nothing —
+Pages never went down).
+
+### One-time setup
+
+1. Create the GitHub environment **`production`** (Settings → Environments) and
+   add the two secrets, scoped to that environment only:
+   - `SCW_ACCESS_KEY` — Scaleway IAM access key. Also mapped to
+     `TF_VAR_access_key` on the `deploy-infra` job only: the infra stack
+     requires it (fail-closed, no default) to look up the IAM principal of
+     the bucket policy admin statements;
+   - `SCW_SECRET_KEY` — Scaleway IAM secret key (also the `X-Auth-Token` of the
+     Edge Services API).
+
+   Optionally require reviewers on the environment for a second human gate.
+
+2. Add the three **repository variables** (Settings → Variables → Actions):
+   - `SCW_STATE_BUCKET` — name of the pre-existing, private Scaleway Object
+     Storage bucket (fr-par) holding the OpenTofu state, separate from the site
+     bucket;
+   - `SCW_DEFAULT_PROJECT_ID` — Scaleway project ID;
+   - `SCW_DEFAULT_ORGANIZATION_ID` — Scaleway organization ID.
+3. The DNS zone for `mistral-review.com` must already exist at Scaleway Domains
+   (the stack looks it up read-only and creates the apex ALIAS record); see
+   `infra/README.md` for the full infrastructure bootstrap.
+
+### How a deployment runs
+
+Manual dispatch only, from `main`, typing exactly `DEPLOY`. The pipeline is
+ordered and each stage fails safely (any error stops the run; the Pages
+fallback is never affected):
+
+1. **validate** — refuses any ref but `main`, any confirmation word but
+   `DEPLOY`, and any missing repository variable. No cloud contact.
+2. **build** — no secrets: format, types, browser tests on both targets
+   (`/landing/` then root), workflow lint, upload simulation, then the root
+   build uploaded as an immutable artifact named `site-root-<sha>-<attempt>`.
+3. **deploy-infra** (`environment: production`) — a preflight step first
+   aborts the run if any credential or `TF_VAR_access_key` is empty (only
+   variable names are printed, never values). Then OpenTofu 1.13.14 (pinned,
+   checksum-verified) initializes the **partial S3 backend** of `infra/` with
+   `tofu init -backend-config="bucket=$SCW_STATE_BUCKET" -backend-config="region=fr-par"`.
+   The backend block itself (see `infra/backend.tf`) pins the Scaleway endpoint
+   `https://s3.fr-par.scw.cloud`, `force_path_style` and the skip flags; the
+   workflow only injects the bucket (and the region, identical to the block).
+   Credentials: the S3 backend reads `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`
+   mapped from the `SCW_ACCESS_KEY`/`SCW_SECRET_KEY` secrets; the Scaleway
+   provider reads `SCW_ACCESS_KEY`/`SCW_SECRET_KEY` and
+   `SCW_DEFAULT_PROJECT_ID`/`SCW_DEFAULT_ORGANIZATION_ID` from the repository
+   variables. `TF_VAR_access_key` (from the `SCW_ACCESS_KEY` secret, this job
+   only) feeds the REQUIRED fail-closed `access_key` variable of the stack:
+   the `scaleway_iam_api_key` data source looks up the IAM principal
+   (`user_id:`/`application_id:`) used in the bucket policy admin statements,
+   and a lifecycle precondition blocks the plan if it cannot be resolved.
+   The variable is `sensitive` in OpenTofu (redacted from plan/apply output).
+   Then `tofu plan` + `tofu apply` of the saved plan, and the
+   outputs `site_bucket`, `pipeline_id`, `site_url` are exported to the next
+   jobs (empty outputs abort the run).
+4. **upload** (`environment: production`) — downloads the immutable artifact
+   and runs `scripts/upload-site.mjs` against `s3.<region>.scw.cloud`:
+   content-hashed `_app/immutable/` assets first with
+   `Cache-Control: public, max-age=31536000, immutable`, other static files
+   (robots.txt, sitemap.xml, licenses) with `max-age=3600`, and HTML **last**
+   with `Cache-Control: no-cache`, each with its exact MIME type. The script
+   never deletes objects (no `sync --delete`).
+5. **invalidate** (`environment: production`) — purges the Edge Services cache
+   through the official Scaleway API
+   (`POST /edge-services/v1beta1/purge-requests` with `X-Auth-Token`,
+   body `{"pipeline_id": ..., "all": true}`; equivalent CLI:
+   `scw edge-services purge-request create pipeline-id=... all=true`), then
+   **waits for the purge to complete**: `--wait` polls
+   `GET /edge-services/v1beta1/purge-requests/<id>` every 5 s up to a bounded
+   10-minute timeout, failing fast on status `error` and failing the run if
+   the purge is not `done` in time.
+6. **smoke** — `scripts/smoke-test.mjs` fetches `site_url` and verifies a 2xx
+   HTML response containing the site name and the canonical link
+   `https://mistral-review.com/`. Retries are bounded with exponential
+   backoff (5 s base, 30 s cap, 12 attempts, ~5 minutes total) so the first
+   deploy — where the apex DNS record and the managed TLS certificate can
+   take minutes to propagate — is covered before the run fails.
+
+Only the three cloud jobs declare `environment: production` and receive the
+secrets; the build job gets none. All actions are pinned to full commit SHAs,
+top-level permissions are `contents: read`, and the workflow has a
+`scaleway-production` concurrency group (no cancel-in-progress).
+
+### Offline validation (CI and local)
+
+`pnpm validate:workflows` (also a CI step) lints the workflow files without any
+cloud or network: pinned SHAs, read-only top-level permissions, deploy
+workflows restricted to `workflow_dispatch` + main-ref validation + concurrency,
+no `secrets` context in build/validate jobs, secrets only in jobs declaring
+`environment: production`, `TF_VAR_access_key` mapped from secrets in the
+`deploy-infra` job only (a dummy literal everywhere else), and the required CI
+check name `Verify (format, types, build, tests)`. The CI verify job additionally
+builds the root variant, simulates both uploads and the cache purge (`--dry-run`),
+smoke-tests the root build on a local preview server, and validates the
+OpenTofu stack fully offline: `infra/` is copied into a temp directory (so the
+partial S3 backend config and any local state stay untouched) and checked with
+`tofu fmt -check`, `tofu init -backend=false`, `tofu validate` and `tofu test`
+(mocked provider, no cloud contact, no paid call). The fail-closed
+`access_key` variable is set to the dummy identifier
+`SCWDummyAccessKeyForOfflineTests` in CI — never a real credential. All
+offline. Pull requests never touch the cloud: the deploy workflow has no
+`push`/`pull_request` trigger at all.
+
+### SEO and canonical URLs
+
+Each target canonicalizes to itself (`src/lib/site.ts`): the Pages build
+declares `https://mistral-review.github.io/landing/`, the root build declares
+`https://mistral-review.com/` — the fallback never claims the production domain
+before it serves the site. Both builds emit the same Open Graph/Twitter meta,
+JSON-LD `WebSite` structured data, and a prerendered `robots.txt` (with the
+absolute `Sitemap:` line) and `sitemap.xml`. When both targets are live during
+the migration, decide explicitly which one stays indexed; at cutover the root
+build is the canonical one.
+
 ## Testing
 
 `pnpm test` builds the site, serves it at `http://localhost:4173/landing/` and runs
 the spec on four projects: `desktop` (Desktop Chrome), `mobile` (Pixel 7),
 `desktop-webkit` (Desktop Safari) and `mobile-webkit` (Pixel 7 on WebKit).
+`pnpm test:root` (or `BASE_PATH=/ pnpm test`) runs the same spec against the
+production root build served at `http://localhost:4173/`; the spec derives the
+base path and the expected canonical URL from `BASE_PATH` exactly like the
+build does. Both targets are exercised in the gated deploy workflow before any
+cloud call.
 Covered behaviors: first-screen content really inside the viewport, centralized
 links and commands, the mandatory `--release-version` flag on `update`, demo
 review links, no horizontal overflow, clipboard copy with confirmation,
@@ -113,9 +290,21 @@ so the clipboard read-back is only asserted on Chromium.
 - All site content, code comments and documentation are in English.
 - No secrets, no key collection, no GitHub callback, no relay of pull request
   events: the site is fully static and makes no external request.
+- GitHub Actions workflows pin every action to a full commit SHA, keep
+  top-level permissions read-only, and are linted offline by
+  `pnpm validate:workflows` (a CI step). Deploy workflows are
+  `workflow_dispatch`-only, validate the `main` ref and a confirmation word,
+  and scope secrets to the `production` GitHub environment — the build job
+  never receives secrets.
 - `design/` is the local reference mockup, managed by a parallel workstream:
   do not edit, format, build or stage it (excluded in `.gitignore` and
   `.prettierignore`). The asset creation sources stay in `design/source/`.
+- `infra/` is the OpenTofu stack (Scaleway Object Storage + Edge Services +
+  DNS), managed by a parallel workstream: do not edit, format or stage it
+  (excluded in `.prettierignore`); see `infra/README.md`. The workflow contract
+  with it (partial S3 backend, environment variables, outputs `site_bucket`,
+  `pipeline_id`, `site_url`) is documented in the production deployment section
+  above.
 - The CLI is distributed for Linux, macOS and Windows via GitHub Releases and
   user-space install scripts (`released = true` in `src/lib/links.ts`); the
   distribution interface is verified in `../cli`

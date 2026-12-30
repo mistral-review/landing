@@ -1,0 +1,25 @@
+# Copy this file to terraform.tfvars and adjust values.
+# terraform.tfvars is git-ignored; never commit real values.
+
+# REQUIRED: Scaleway access key (public identifier, NOT the secret key).
+# Used by the scaleway_iam_api_key data source to look up the current IAM
+# principal (user_id or application_id) for the bucket policy admin
+# statements. The configuration fails closed without it — the 2023-04-17
+# implicit-deny model would lock out the admin.
+# Alternatively: export TF_VAR_access_key="$SCW_ACCESS_KEY"
+access_key = "SCW..."
+
+# Optional: globally unique name for the site bucket.
+# Default: "mistral-review-landing" (override if already taken).
+# site_bucket_name = "mistral-review-landing"
+
+# Optional overrides (defaults shown):
+# region                = "fr-par"
+# zone                  = "fr-par-1"
+# project_id            = ""              # falls back to SCW_DEFAULT_PROJECT_ID
+# domain_name           = "mistral-review.com"
+# domain_zone_subdomain = ""              # empty = apex zone
+# pipeline_name         = "mistral-review-landing"
+# cache_fallback_ttl    = 3600
+# index_document        = "index.html"
+# error_document        = ""              # empty = no custom error page (SvelteKit build has no 404.html)

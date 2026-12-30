@@ -1,8 +1,11 @@
 # AGENTS.md
 
 Static landing site for Mistral Review: SvelteKit (TypeScript) with
-`@sveltejs/adapter-static`, packaged with pnpm, published as a GitHub Pages
-project site under the `/landing/` base path.
+`@sveltejs/adapter-static`, packaged with pnpm. Two build targets share the
+source, selected with the `BASE_PATH` environment variable (see
+`src/lib/site.ts`): the GitHub Pages project site under `/landing/` (default,
+manual fallback) and the production root site `https://mistral-review.com/`
+(`BASE_PATH=/`, Scaleway Object Storage + Edge Services).
 
 ## Commands
 
@@ -12,20 +15,52 @@ project site under the `/landing/` base path.
 - `pnpm format` / `pnpm format:check`: format / verify formatting with
   Prettier. Run `pnpm format` before committing.
 - `pnpm check`: `svelte-kit sync` + `svelte-check` type checking.
-- `pnpm build`: prerender the static site into `build/`.
+- `pnpm build`: prerender the `/landing/` build into `build/`.
+- `pnpm build:root`: prerender the production root build (`BASE_PATH=/`).
 - `pnpm test`: Playwright tests (`tests/landing.spec.ts`, desktop + mobile
-  projects). Run `pnpm test:install` once to install Chromium.
+  projects) against the `/landing/` build. Run `pnpm test:install` once to
+  install Chromium.
+- `pnpm test:root`: the same tests against the root build (`BASE_PATH=/`).
+- `pnpm validate:workflows`: offline lint of `.github/workflows/` (pinned
+  SHAs, permissions, deploy gates, secret scoping, required check name).
+
+When verifying changes, run both test targets: `pnpm test` and
+`pnpm test:root`.
 
 ## Repository layout
 
-- `src/routes/`: pages and layouts (`+page.svelte`, `+layout.svelte`).
-- `src/lib/`: shared modules — `links.ts` (every external URL),
-  `commands.ts` (CLI commands shown on the site), `components/`,
-  `assets/` (art and fonts).
+- `src/routes/`: pages and layouts (`+page.svelte`, `+layout.svelte`), plus the
+  prerendered `robots.txt/+server.ts` and `sitemap.xml/+server.ts` endpoints.
+- `src/lib/`: shared modules — `links.ts` (every external URL), `commands.ts`
+  (CLI commands shown on the site), `site.ts` (build targets, base-path
+  resolution, absolute-URL helpers — pure, Node-safe), `target.ts` (base path
+  of the current build, injected by Vite `define`; app code only),
+  `components/`, `assets/` (art and fonts).
 - `src/app.css`: global styles and the `@font-face` declarations.
 - `static/`: files copied verbatim into the build, including
   `static/licenses/` (OFL license texts of the bundled fonts).
-- `tests/`: Playwright specs.
+- `tests/`: Playwright specs; they derive the base path and expected canonical
+  URL from `BASE_PATH` like the build does.
+- `scripts/`: Node scripts run by CI and the deploy workflow —
+  `upload-site.mjs` (ordered S3 upload, `--dry-run` simulates),
+  `invalidate-edge.mjs` (Scaleway Edge Services purge API, `--wait` polls the
+  purge status until completion with a bounded timeout, `--dry-run`
+  simulates), `smoke-test.mjs` (HTTP smoke test, bounded exponential-backoff
+  retries), `validate-workflows.mjs` (offline workflow lint).
+- `.github/workflows/`: `ci.yml` (verify + offline validation, including the
+  OpenTofu stack: `infra/` copied to a temp dir, then `tofu fmt -check`,
+  `tofu init -backend=false`, `tofu validate`, `tofu test` with the mocked
+  provider and the dummy `TF_VAR_access_key=SCWDummyAccessKeyForOfflineTests`
+  — no cloud contact, never real credentials), `deploy-pages.yml` (Pages
+  fallback), `deploy-scaleway.yml` (production, gated; the deploy-infra job
+  preflights nonempty credentials and maps `TF_VAR_access_key` from
+  `secrets.SCW_ACCESS_KEY` — this job only — for the fail-closed infra
+  variable; the invalidate step waits for the purge to complete and the
+  smoke step retries with backoff to cover DNS/TLS propagation on first
+  deploy). See the README "Production deployment (Scaleway)" section for
+  the setup (environment `production`, repository variables) and the pipeline.
+- `infra/`: OpenTofu stack managed by a parallel workstream — do not edit,
+  format or stage it.
 
 ## Rules
 
@@ -33,9 +68,26 @@ project site under the `/landing/` base path.
   commas, print width 100. CI runs `pnpm format:check`.
 - Every external URL lives in `src/lib/links.ts` and every CLI command
   shown on the site in `src/lib/commands.ts`: edit those files, not the
-  components.
+  components. Every absolute URL the site emits (canonical, Open Graph,
+  robots.txt, sitemap.xml) comes from the helpers in `src/lib/site.ts`:
+  each build target canonicalizes to itself.
 - The site is static and collects nothing: do not add trackers, cookies,
   API keys, or secrets of any kind.
+- Workflows: pin every action to a full 40-character commit SHA, keep
+  top-level permissions read-only, and never reference the `secrets`
+  context in build/validate jobs — secrets are scoped to the `production`
+  GitHub environment and only the cloud jobs (deploy-infra, upload,
+  invalidate) declare it. `TF_VAR_access_key` (the fail-closed infra
+  variable that identifies the IAM principal for the bucket policy) is
+  mapped from `secrets.SCW_ACCESS_KEY` in the `deploy-infra` job only;
+  everywhere else (mocked CI tests) it is a dummy literal, never a real
+  credential. Deploy workflows are `workflow_dispatch`-only
+  with main-ref and confirmation-word validation. Run
+  `pnpm validate:workflows` after editing any workflow; CI enforces the
+  same rules offline.
+- `BASE_PATH` selects the build target: unset = `/landing` (Pages
+  fallback), `/` = production root. `vite preview` re-reads the config,
+  so set `BASE_PATH` on the preview command too when serving a root build.
 - Governance files (`LICENSE`, `SECURITY.md`, `CONTRIBUTING.md`,
   `CODE_OF_CONDUCT.md`, `THIRD_PARTY_NOTICES.md`, `.github/`) are
   maintainer-managed; propose changes through a pull request, and see
