@@ -41,6 +41,37 @@ test.describe('landing page', () => {
 		}
 	});
 
+	test('keeps the review card in front of the windsock in every motion mode', async ({ page }) => {
+		await page.goto(LANDING);
+		const stacking = () =>
+			page.evaluate(() => {
+				const card = document.querySelector<HTMLElement>('.review-card');
+				const sock = document.querySelector<HTMLElement>('.windsock');
+				if (!card || !sock) return null;
+				const cardStyle = getComputedStyle(card);
+				const sockStyle = getComputedStyle(sock);
+				return {
+					cardZ: Number(cardStyle.zIndex),
+					sockZ: Number(sockStyle.zIndex),
+					cardPosition: cardStyle.position,
+					sockPosition: sockStyle.position
+				};
+			});
+		// Positioned siblings of the mast: the higher z-index paints on top and
+		// the card's opaque frame hides the sock behind it. This holds from the
+		// first frame through the end of the gust animation.
+		const animated = await stacking();
+		expect(animated).not.toBeNull();
+		expect(animated!.cardPosition).not.toBe('static');
+		expect(animated!.sockPosition).not.toBe('static');
+		expect(animated!.cardZ).toBeGreaterThan(animated!.sockZ);
+		// Reduced motion: the gust does not play, the card still stacks above.
+		await page.emulateMedia({ reducedMotion: 'reduce' });
+		const reduced = await stacking();
+		expect(reduced).not.toBeNull();
+		expect(reduced!.cardZ).toBeGreaterThan(reduced!.sockZ);
+	});
+
 	test('lists the setup, update, doctor and uninstall commands', async ({ page }) => {
 		await page.goto(LANDING);
 		for (const name of ['setup', 'update', 'doctor', 'uninstall'] as const) {
@@ -58,7 +89,7 @@ test.describe('landing page', () => {
 		).toHaveText(cli.commands.setup);
 	});
 
-	test('shows the install command of each system and its distribution channels', async ({
+	test('shows the install command of each system and its distribution channel', async ({
 		page
 	}) => {
 		await page.goto(LANDING);
@@ -75,15 +106,14 @@ test.describe('landing page', () => {
 		await expect(
 			page.getByText('Both methods end at the same guided setup.', { exact: false })
 		).toBeVisible();
-		// The distribution channels use the centralized links.
+		// The distribution channel uses the centralized link.
 		await expect(page.getByRole('link', { name: 'GitHub Releases', exact: true })).toHaveAttribute(
 			'href',
 			links.cliReleases
 		);
-		await expect(page.getByRole('link', { name: 'GitHub Packages', exact: true })).toHaveAttribute(
-			'href',
-			links.packages
-		);
+		// The OCI package is not confirmed public: it is not presented as a channel.
+		await expect(page.getByRole('link', { name: 'GitHub Packages', exact: true })).toHaveCount(0);
+		await expect(page.getByText(/ghcr\.io/)).toHaveCount(0);
 	});
 
 	test('presents two install methods of equal visibility at the journey entry', async ({
@@ -202,6 +232,37 @@ test.describe('landing page', () => {
 		await expect(page.getByRole('link', { name: 'Read the source' })).toHaveAttribute(
 			'href',
 			links.org
+		);
+		// The footer docs links target the exact documentation sections
+		// (anchors verified in ../cli and ../workflow).
+		const workflowNav = page.getByRole('navigation', { name: 'Workflow repository' });
+		const cliNav = page.getByRole('navigation', { name: 'CLI repository' });
+		await expect(
+			workflowNav.getByRole('link', { name: 'Configuration', exact: true })
+		).toHaveAttribute('href', links.docs.configuration);
+		await expect(cliNav.getByRole('link', { name: 'Update', exact: true })).toHaveAttribute(
+			'href',
+			links.docs.update
+		);
+		await expect(cliNav.getByRole('link', { name: 'Diagnose', exact: true })).toHaveAttribute(
+			'href',
+			links.docs.doctor
+		);
+		await expect(cliNav.getByRole('link', { name: 'Uninstall', exact: true })).toHaveAttribute(
+			'href',
+			links.docs.uninstall
+		);
+		expect(links.docs.configuration).toBe(
+			'https://github.com/mistral-review/workflow/blob/main/docs/release-contract.md#environment-variable-contract'
+		);
+		expect(links.docs.update).toBe(
+			'https://github.com/mistral-review/cli/blob/main/docs/provisioning.md#update'
+		);
+		expect(links.docs.doctor).toBe(
+			'https://github.com/mistral-review/cli/blob/main/docs/provisioning.md#doctor'
+		);
+		expect(links.docs.uninstall).toBe(
+			'https://github.com/mistral-review/cli/blob/main/docs/provisioning.md#uninstall'
 		);
 	});
 
@@ -384,13 +445,12 @@ test.describe('landing page', () => {
 
 	test('shows the released state and ignores release URL parameters', async ({ page }) => {
 		await page.goto(LANDING);
-		// Released: the pre-release strip is gone, the published hint shows.
+		// Released: the pre-release strip is gone, the hero points to the on-page setup.
 		await expect(page.getByRole('complementary', { name: 'Release status' })).toHaveCount(0);
-		await expect(page.getByText('Run it after', { exact: false })).toBeVisible();
-		await expect(page.getByRole('link', { name: 'downloading the CLI' })).toHaveAttribute(
-			'href',
-			links.cliReleases
-		);
+		await expect(
+			page.getByRole('link', { name: 'Install with your terminal or AI agent', exact: true })
+		).toHaveAttribute('href', '#setup');
+		await expect(page.getByText('Run it after', { exact: false })).toHaveCount(0);
 		// No outdated pre-publication mention remains visible.
 		await expect(page.getByText(/No release yet/)).toHaveCount(0);
 		await expect(page.getByText("isn't released", { exact: false })).toHaveCount(0);
@@ -400,7 +460,9 @@ test.describe('landing page', () => {
 		// No URL parameter simulates a different publication state.
 		await page.goto(`${LANDING}?release=none`);
 		await expect(page.getByRole('complementary', { name: 'Release status' })).toHaveCount(0);
-		await expect(page.getByText('Run it after', { exact: false })).toBeVisible();
+		await expect(
+			page.getByRole('link', { name: 'Install with your terminal or AI agent', exact: true })
+		).toHaveAttribute('href', '#setup');
 		// The page is indexable: no noindex robots meta anywhere.
 		await expect(page.locator('meta[name="robots"]')).toHaveCount(0);
 	});

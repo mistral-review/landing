@@ -116,9 +116,9 @@ so the clipboard read-back is only asserted on Chromium.
 - `design/` is the local reference mockup, managed by a parallel workstream:
   do not edit, format, build or stage it (excluded in `.gitignore` and
   `.prettierignore`). The asset creation sources stay in `design/source/`.
-- The CLI is distributed for Linux, macOS and Windows via GitHub Releases,
-  GitHub Packages and user-space install scripts (`released = true` in
-  `src/lib/links.ts`); the distribution interface is verified in `../cli`
+- The CLI is distributed for Linux, macOS and Windows via GitHub Releases and
+  user-space install scripts (`released = true` in `src/lib/links.ts`); the
+  distribution interface is verified in `../cli`
   (`install.sh`, `install.ps1`, `docs/distribution.md`). Go-live is coordinated
   after the releases are published: until the branches merge, the `blob/main`
   links (license, notices, setup guide) resolve at merge time. The site keeps

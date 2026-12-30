@@ -21,8 +21,8 @@
 			<h3 class="methods__title">Two ways to install</h3>
 			{#if !released}
 				<p>
-					Nothing is published yet: neither the install scripts and the releases and packages below,
-					nor the setup guide, nor the worker archive that setup downloads.
+					Nothing is published yet: neither the install scripts and the releases below, nor the
+					setup guide, nor the worker archive that setup downloads.
 				</p>
 			{:else}
 				<p>Both methods end at the same guided setup.</p>
@@ -39,10 +39,7 @@
 					<CopyCommand command={cli.commands.installPowerShell} name="Windows PowerShell install" />
 					<p>
 						Distributed through
-						<ExternalLink href={links.cliReleases} label="GitHub" lastWord="Releases" />
-						and
-						<ExternalLink href={links.packages} label="GitHub" lastWord="Packages" />
-						(<code>ghcr.io/mistral-review/mistral-review</code>).
+						<ExternalLink href={links.cliReleases} label="GitHub" lastWord="Releases" />.
 					</p>
 				</div>
 				<div class="methods__panel">

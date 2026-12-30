@@ -50,11 +50,6 @@ export const links = {
 	installScriptShell: 'https://raw.githubusercontent.com/mistral-review/cli/main/install.sh',
 	installScriptPowerShell: 'https://raw.githubusercontent.com/mistral-review/cli/main/install.ps1',
 	/**
-	 * GitHub Packages of the organization: the OCI mirror of the CLI archives
-	 * (ghcr.io/mistral-review/mistral-review), same files as the GitHub Release.
-	 */
-	packages: 'https://github.com/orgs/mistral-review/packages',
-	/**
 	 * Setup guide followed by the AI-agent install prompt. The file lives in
 	 * ../cli (docs/provisioning.md); the blob/main URL resolves once the CLI
 	 * work merges to main, like the license links — go-live is coordinated
@@ -73,12 +68,18 @@ export const links = {
 	demoSecuritySummary: `${SOURCE}/pull/1#issuecomment-8197369261`,
 	/** Inline finding on line 290 of test_workflow.py. */
 	demoInlineFinding: `${SOURCE}/pull/1#discussion_r5089954225`,
-	/** Documentation sections. Point to #readme until the exact sections exist. */
+	/**
+	 * Documentation sections, verified read-only in ../cli and ../workflow.
+	 * The blob/main URLs resolve once the branches merge, like the other
+	 * blob/main links.
+	 */
 	docs: {
-		configuration: `${ORG}/workflow#readme`,
-		update: `${ORG}/cli#readme`,
-		doctor: `${ORG}/cli#readme`,
-		uninstall: `${ORG}/cli#readme`
+		/** Worker configuration: the release contract's environment variable contract. */
+		configuration: `${ORG}/workflow/blob/main/docs/release-contract.md#environment-variable-contract`,
+		/** CLI lifecycle sections of the provisioning guide. */
+		update: `${ORG}/cli/blob/main/docs/provisioning.md#update`,
+		doctor: `${ORG}/cli/blob/main/docs/provisioning.md#doctor`,
+		uninstall: `${ORG}/cli/blob/main/docs/provisioning.md#uninstall`
 	},
 	/** Issue trackers of each repository. */
 	support: {

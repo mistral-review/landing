@@ -22,7 +22,7 @@
 				</p>
 			{:else}
 				<p class="hero__hint">
-					Run it after <a href={links.cliReleases}>downloading the CLI</a>.
+					<a class="hero__install" href="#setup">Install with your terminal or AI agent</a>
 				</p>
 			{/if}
 
@@ -98,6 +98,14 @@
 		line-height: 1.4;
 	}
 
+	/* The install link is the primary next step, right under the command. */
+	.hero__install {
+		display: inline-block;
+		padding-block: 0.375rem;
+		font-size: 1.125rem;
+		font-weight: 700;
+	}
+
 	.hero__links {
 		display: flex;
 		flex-wrap: wrap;
@@ -135,7 +143,7 @@
 		background: var(--ink);
 	}
 
-	/* Eight frames, played once: the wind rises and uncovers the review. */
+	/* Eight frames, played once: the wind rises and streams the sock out. */
 	.windsock {
 		position: absolute;
 		z-index: 1;
@@ -159,6 +167,13 @@
 		from {
 			background-position-x: 0;
 		}
+	}
+
+	/* The review hangs in front of the windsock: the gust passes behind the
+	   card, so its text stays readable from the first frame, at the end of
+	   the animation and under reduced motion. */
+	.hero__mast :global(.review-card) {
+		z-index: 2;
 	}
 
 	@media (min-width: 40rem) and (max-width: 59.99rem) {
