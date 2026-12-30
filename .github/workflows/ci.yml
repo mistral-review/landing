@@ -47,3 +47,25 @@ jobs:
 
       - name: Run tests (desktop and mobile, Chromium and WebKit)
         run: pnpm test
+
+      - name: Validate workflow files (offline)
+        run: node scripts/validate-workflows.mjs
+
+      - name: Simulate the Pages build upload (offline dry run)
+        run: node scripts/upload-site.mjs --dir build --bucket offline-validation.invalid --dry-run
+
+      - name: Build the production root variant
+        run: BASE_PATH=/ pnpm build
+
+      - name: Simulate the root build upload (offline dry run)
+        run: node scripts/upload-site.mjs --dir build --bucket offline-validation.invalid --dry-run
+
+      - name: Simulate the Edge Services purge (offline dry run)
+        run: node scripts/invalidate-edge.mjs --pipeline-id 00000000-0000-0000-0000-000000000000 --all --dry-run
+
+      - name: Smoke-test the root build locally (offline)
+        run: |
+          BASE_PATH=/ pnpm preview --port 4180 --strictPort &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+          node scripts/smoke-test.mjs --url http://localhost:4180/ --expect-canonical https://mistral-review.com/

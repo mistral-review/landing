@@ -11,10 +11,11 @@
 	import SiteFooter from '#lib/components/SiteFooter.svelte';
 	import SiteHeader from '#lib/components/SiteHeader.svelte';
 	import Verdicts from '#lib/components/Verdicts.svelte';
+	import { SITE_TITLE } from '#lib/site.ts';
 </script>
 
 <svelte:head>
-	<title>Mistral Review: pull request reviews from your own Mistral workspace</title>
+	<title>{SITE_TITLE}</title>
 </svelte:head>
 
 <a class="skip-link" href="#main">Skip to content</a>

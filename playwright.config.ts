@@ -1,7 +1,13 @@
 import { defineConfig, devices } from '@playwright/test';
+import { resolveBasePath } from './src/lib/site.ts';
 
 const PORT = 4173;
 const ORIGIN = `http://localhost:${PORT}`;
+
+// Same target selection as the build (see vite.config.ts and
+// src/lib/site.ts): BASE_PATH unset serves the GitHub Pages project site
+// under /landing/, BASE_PATH=/ serves the production root site.
+const base = resolveBasePath(process.env.BASE_PATH);
 
 export default defineConfig({
 	testDir: './tests',
@@ -32,10 +38,10 @@ export default defineConfig({
 		}
 	],
 	webServer: {
-		// Build the static site and serve it from the /landing/ base path,
-		// exactly like the GitHub Pages project site.
+		// Build the static site for the current target and serve it from its
+		// base path, exactly like the target serves it in production.
 		command: `pnpm build && pnpm preview --port ${PORT} --strictPort`,
-		url: `${ORIGIN}/landing/`,
+		url: `${ORIGIN}${base}/`,
 		reuseExistingServer: !process.env.CI,
 		timeout: 180_000
 	}
