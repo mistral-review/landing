@@ -103,7 +103,9 @@ WebKit is also required for the full test matrix:
 - `scripts/validate-workflows.mjs` — offline lint of the workflow files
   (pinned action SHAs, read-only top-level permissions, manual-dispatch-only
   deploy workflows, no secrets in build jobs, secrets only inside the
-  `production` environment, required CI check name).
+  `production` environment, `TF_VAR_access_key` from secrets in
+  `deploy-infra` only and as a dummy literal everywhere else, required CI
+  check name).
 - `.github/workflows/ci.yml` — verification on pushes to `main` and pull
   requests, plus the offline deployment-pipeline validation.
 - `.github/workflows/deploy-pages.yml` — Pages publication, `workflow_dispatch`
@@ -147,7 +149,10 @@ Pages never went down).
 
 1. Create the GitHub environment **`production`** (Settings → Environments) and
    add the two secrets, scoped to that environment only:
-   - `SCW_ACCESS_KEY` — Scaleway IAM access key;
+   - `SCW_ACCESS_KEY` — Scaleway IAM access key. Also mapped to
+     `TF_VAR_access_key` on the `deploy-infra` job only: the infra stack
+     requires it (fail-closed, no default) to look up the IAM principal of
+     the bucket policy admin statements;
    - `SCW_SECRET_KEY` — Scaleway IAM secret key (also the `X-Auth-Token` of the
      Edge Services API).
 
@@ -174,7 +179,9 @@ fallback is never affected):
 2. **build** — no secrets: format, types, browser tests on both targets
    (`/landing/` then root), workflow lint, upload simulation, then the root
    build uploaded as an immutable artifact named `site-root-<sha>-<attempt>`.
-3. **deploy-infra** (`environment: production`) — OpenTofu 1.13.14 (pinned,
+3. **deploy-infra** (`environment: production`) — a preflight step first
+   aborts the run if any credential or `TF_VAR_access_key` is empty (only
+   variable names are printed, never values). Then OpenTofu 1.13.14 (pinned,
    checksum-verified) initializes the **partial S3 backend** of `infra/` with
    `tofu init -backend-config="bucket=$SCW_STATE_BUCKET" -backend-config="region=fr-par"`.
    The backend block itself (see `infra/backend.tf`) pins the Scaleway endpoint
@@ -184,7 +191,13 @@ fallback is never affected):
    mapped from the `SCW_ACCESS_KEY`/`SCW_SECRET_KEY` secrets; the Scaleway
    provider reads `SCW_ACCESS_KEY`/`SCW_SECRET_KEY` and
    `SCW_DEFAULT_PROJECT_ID`/`SCW_DEFAULT_ORGANIZATION_ID` from the repository
-   variables. Then `tofu plan` + `tofu apply` of the saved plan, and the
+   variables. `TF_VAR_access_key` (from the `SCW_ACCESS_KEY` secret, this job
+   only) feeds the REQUIRED fail-closed `access_key` variable of the stack:
+   the `scaleway_iam_api_key` data source looks up the IAM principal
+   (`user_id:`/`application_id:`) used in the bucket policy admin statements,
+   and a lifecycle precondition blocks the plan if it cannot be resolved.
+   The variable is `sensitive` in OpenTofu (redacted from plan/apply output).
+   Then `tofu plan` + `tofu apply` of the saved plan, and the
    outputs `site_bucket`, `pipeline_id`, `site_url` are exported to the next
    jobs (empty outputs abort the run).
 4. **upload** (`environment: production`) — downloads the immutable artifact
@@ -221,16 +234,19 @@ top-level permissions are `contents: read`, and the workflow has a
 cloud or network: pinned SHAs, read-only top-level permissions, deploy
 workflows restricted to `workflow_dispatch` + main-ref validation + concurrency,
 no `secrets` context in build/validate jobs, secrets only in jobs declaring
-`environment: production`, and the required CI check name
-`Verify (format, types, build, tests)`. The CI verify job additionally builds
-the root variant, simulates both uploads and the cache purge (`--dry-run`),
+`environment: production`, `TF_VAR_access_key` mapped from secrets in the
+`deploy-infra` job only (a dummy literal everywhere else), and the required CI
+check name `Verify (format, types, build, tests)`. The CI verify job additionally
+builds the root variant, simulates both uploads and the cache purge (`--dry-run`),
 smoke-tests the root build on a local preview server, and validates the
 OpenTofu stack fully offline: `infra/` is copied into a temp directory (so the
 partial S3 backend config and any local state stay untouched) and checked with
 `tofu fmt -check`, `tofu init -backend=false`, `tofu validate` and `tofu test`
-(mocked provider, no cloud contact, no paid call) — all offline. Pull
-requests never touch the cloud: the deploy workflow has no `push`/`pull_request`
-trigger at all.
+(mocked provider, no cloud contact, no paid call). The fail-closed
+`access_key` variable is set to the dummy identifier
+`SCWDummyAccessKeyForOfflineTests` in CI — never a real credential. All
+offline. Pull requests never touch the cloud: the deploy workflow has no
+`push`/`pull_request` trigger at all.
 
 ### SEO and canonical URLs
 

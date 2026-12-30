@@ -14,7 +14,11 @@
  *    cloud jobs;
  * 5. every job that references the `secrets` context declares the
  *    `production` GitHub environment, where those secrets are scoped;
- * 6. ci.yml keeps the required check name "Verify (format, types, build,
+ * 6. `TF_VAR_access_key` (the fail-closed infra variable identifying the IAM
+ *    principal) is set from `secrets.SCW_ACCESS_KEY` in the `deploy-infra`
+ *    job of `deploy-scaleway.yml` only; everywhere else (mocked CI tests)
+ *    it must be a dummy literal, never the secrets context;
+ * 7. ci.yml keeps the required check name "Verify (format, types, build,
  *    tests)".
  *
  * Exits non-zero on the first failing check so CI fails safely.
@@ -130,7 +134,33 @@ for (const file of files) {
 		);
 	}
 
-	// 6. Required check name of the CI workflow.
+	// 6. TF_VAR_access_key: real secret in deploy-infra only, dummy elsewhere.
+	// Inspect the actual env values (job-level and step-level), not substrings
+	// of the whole job: other variables may legitimately reference secrets.
+	for (const [jobId, job] of Object.entries(doc.jobs)) {
+		const envs = [
+			job.env && typeof job.env === 'object' ? job.env : {},
+			...(job.steps ?? []).map((step) => (step.env && typeof step.env === 'object' ? step.env : {}))
+		];
+		const values = envs
+			.map((env) => env.TF_VAR_access_key)
+			.filter((value) => value !== undefined)
+			.map(String);
+		if (values.length === 0) continue;
+		if (file === 'deploy-scaleway.yml' && jobId === 'deploy-infra') {
+			check(
+				values.some((value) => value.includes('secrets.SCW_ACCESS_KEY')),
+				`job "${jobId}" sets TF_VAR_access_key from secrets.SCW_ACCESS_KEY (fail-closed infra variable)`
+			);
+		} else {
+			check(
+				values.every((value) => !value.includes('secrets.')),
+				`job "${jobId}" sets TF_VAR_access_key as a dummy literal, never the secrets context (found in ${file})`
+			);
+		}
+	}
+
+	// 7. Required check name of the CI workflow.
 	if (file === 'ci.yml') {
 		const names = Object.values(doc.jobs).map((job) => job.name);
 		check(

@@ -115,6 +115,11 @@ jobs:
     environment: production
     # Credentials are scoped to this job: the S3 backend reads the AWS
     # variables, the Scaleway provider reads the SCW variables.
+    # TF_VAR_access_key feeds the REQUIRED, fail-closed `access_key` variable
+    # of the infra stack: the bucket policy admin principal is looked up from
+    # it (scaleway_iam_api_key data source). Marked sensitive in OpenTofu, so
+    # it is redacted from plan/apply output. This job only — no other job or
+    # workflow receives it.
     env:
       AWS_ACCESS_KEY_ID: ${{ secrets.SCW_ACCESS_KEY }}
       AWS_SECRET_ACCESS_KEY: ${{ secrets.SCW_SECRET_KEY }}
@@ -123,6 +128,7 @@ jobs:
       SCW_SECRET_KEY: ${{ secrets.SCW_SECRET_KEY }}
       SCW_DEFAULT_PROJECT_ID: ${{ vars.SCW_DEFAULT_PROJECT_ID }}
       SCW_DEFAULT_ORGANIZATION_ID: ${{ vars.SCW_DEFAULT_ORGANIZATION_ID }}
+      TF_VAR_access_key: ${{ secrets.SCW_ACCESS_KEY }}
     outputs:
       site_bucket: ${{ steps.tofu-output.outputs.site_bucket }}
       pipeline_id: ${{ steps.tofu-output.outputs.pipeline_id }}
@@ -130,6 +136,22 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: 'Preflight: require nonempty credentials and access key'
+        # The infra stack fails closed without a valid access_key (required
+        # variable, no default): the bucket policy admin principal is looked
+        # up from it, and a missing value would lock the IAM principal out of
+        # the bucket (2023-04-17 implicit-deny). Abort before any tofu command
+        # runs. Only variable NAMES are printed, never values.
+        run: |
+          set -euo pipefail
+          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY SCW_ACCESS_KEY SCW_SECRET_KEY SCW_DEFAULT_PROJECT_ID TF_VAR_access_key; do
+            if [ -z "${!name}" ]; then
+              echo "Deployment aborted: $name is empty. Check the production environment secrets and the repository variables."
+              exit 1
+            fi
+          done
+          echo "Preflight passed: credentials and TF_VAR_access_key are all nonempty."
 
       - name: Set up OpenTofu
         uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2

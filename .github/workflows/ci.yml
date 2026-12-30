@@ -61,6 +61,11 @@ jobs:
         # Copy infra/ into a temp directory so the partial S3 backend config,
         # the lockfile and any local state stay untouched. No cloud contact,
         # no paid call: init skips the backend and the tests mock the provider.
+        # TF_VAR_access_key is a DUMMY identifier (the infra variable is
+        # required/fail-closed); the mocked provider never makes real API
+        # calls and no real credential is ever used in CI.
+        env:
+          TF_VAR_access_key: SCWDummyAccessKeyForOfflineTests
         run: |
           set -euo pipefail
           TMP_INFRA="$(mktemp -d)"
