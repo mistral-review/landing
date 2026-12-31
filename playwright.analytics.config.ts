@@ -10,10 +10,16 @@ const ORIGIN = `http://localhost:${PORT}`;
 // hostname guard would otherwise block all events on localhost). ALL
 // Clarity/vendor endpoints are fully contained offline through Playwright
 // route interception in the spec — no real Clarity endpoint is contacted.
+//
+// CONTAINMENT: set PLAYWRIGHT_PROXY=http://127.0.0.1:8899 to route all
+// browser traffic through scripts/deny-all-proxy.mjs, which logs and denies
+// every non-localhost connection. Use this for contained verification runs.
 const base = resolveBasePath(process.env.BASE_PATH);
 
 // Fixture ID: deliberately not the production project ID from issue #13.
 const FIXTURE_CLARITY_ID = 'fixturetestid12345';
+
+const proxyServer = process.env.PLAYWRIGHT_PROXY;
 
 export default defineConfig({
 	testDir: './tests',
@@ -25,7 +31,8 @@ export default defineConfig({
 	reporter: process.env.CI ? 'github' : 'list',
 	use: {
 		baseURL: ORIGIN,
-		trace: 'on-first-retry'
+		trace: 'on-first-retry',
+		...(proxyServer ? { proxy: { server: proxyServer } } : {})
 	},
 	projects: [
 		{

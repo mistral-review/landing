@@ -15,6 +15,8 @@ const base = resolveBasePath(process.env.BASE_PATH);
 // Fixture ID: deliberately not the production project ID from issue #13.
 const FIXTURE_CLARITY_ID = 'fixturetestid12345';
 
+const proxyServer = process.env.PLAYWRIGHT_PROXY;
+
 export default defineConfig({
 	testDir: './tests',
 	testMatch: 'analytics-guard.spec.ts',
@@ -24,7 +26,8 @@ export default defineConfig({
 	reporter: process.env.CI ? 'github' : 'list',
 	use: {
 		baseURL: ORIGIN,
-		trace: 'on-first-retry'
+		trace: 'on-first-retry',
+		...(proxyServer ? { proxy: { server: proxyServer } } : {})
 	},
 	projects: [
 		{
