@@ -14,6 +14,12 @@ declare global {
 	// App code reads it through src/lib/target.ts. `$app/paths` no longer
 	// exposes `base` in SvelteKit 3, hence the explicit injection.
 	const __SITE_BASE_PATH__: string;
+
+	// Clarity project ID of the current build (null when analytics is
+	// disabled), injected at build time by the `define` option in
+	// vite.config.ts from the PUBLIC_CLARITY_PROJECT_ID environment variable.
+	// App code reads it through src/lib/analytics.ts.
+	const __CLARITY_PROJECT_ID__: string | null;
 }
 
 export {};

@@ -1,7 +1,10 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import logo from '#lib/assets/art/logo.svg';
+	import { analyticsEnabled, clarityProjectId } from '#lib/analytics.ts';
 	import IconSprite from '#lib/components/IconSprite.svelte';
 	import { links } from '#lib/links.ts';
+	import { preserveUtmParameters } from '#lib/services/clarity.service.ts';
 	import {
 		absoluteUrl,
 		canonicalUrl,
@@ -19,6 +22,14 @@
 	import '../app.css';
 
 	let { children }: LayoutProps = $props();
+
+	// Preserve UTM parameters (source, medium, campaign, content) as Clarity
+	// session tags so social posts can be correlated with aggregated visits.
+	// Runs once on mount, only when analytics is enabled; the service is a
+	// no-op otherwise (disabled build, blocked vendor script, no JavaScript).
+	onMount(() => {
+		preserveUtmParameters(window.location.search);
+	});
 
 	// Every absolute URL follows the build target: the Pages fallback
 	// canonicalizes to mistral-review.github.io/landing/, the production root
@@ -75,6 +86,19 @@
 	<link rel="sitemap" type="application/xml" href={absoluteUrl(basePath, '/sitemap.xml')} />
 	<!-- eslint-disable-next-line svelte/no-at-html-tags -- Static JSON-LD; structuredData escapes "<" so it cannot close the script tag. -->
 	{@html `<script type="application/ld+json">${structuredData}</script>`}
+	{#if analyticsEnabled && clarityProjectId}
+		<!-- Microsoft Clarity, opt-in at build time (PUBLIC_CLARITY_PROJECT_ID).
+		     The consent bootstrap is a same-origin classic script: it executes
+		     during parsing and sets the ConsentV2 default to denied for both
+		     categories BEFORE the asynchronous vendor tag runs. The tag itself
+		     is loaded exactly once, asynchronously, from the documented Clarity
+		     origin allowed by the prerendered CSP (see vite.config.ts). When
+		     analytics is disabled (no project ID) neither script is emitted. -->
+		<!-- eslint-disable-next-line svelte/no-at-html-tags -- Static same-origin script tag; basePath is build-time injected. -->
+		{@html `<script src="${basePath}/clarity-consent.js"></script>`}
+		<!-- eslint-disable-next-line svelte/no-at-html-tags -- Clarity tag URL built from the build-time public project ID. -->
+		{@html `<script async src="https://www.clarity.ms/tag/${clarityProjectId}"></script>`}
+	{/if}
 </svelte:head>
 
 <IconSprite />

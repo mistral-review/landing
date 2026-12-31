@@ -11,6 +11,9 @@ const base = resolveBasePath(process.env.BASE_PATH);
 
 export default defineConfig({
 	testDir: './tests',
+	// The analytics spec requires a build with a fixture Clarity project ID;
+	// it runs through playwright.analytics.config.ts (pnpm test:analytics).
+	testIgnore: 'analytics.spec.ts',
 	fullyParallel: true,
 	forbidOnly: !!process.env.CI,
 	retries: process.env.CI ? 2 : 0,

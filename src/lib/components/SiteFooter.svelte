@@ -1,7 +1,13 @@
 <script lang="ts">
 	import laptop from '#lib/assets/art/laptop.svg';
 	import millNight from '#lib/assets/art/mill-night.svg';
+	import { analyticsEnabled } from '#lib/analytics.ts';
 	import { links } from '#lib/links.ts';
+	import {
+		trackDocLinkClick,
+		trackReleaseLinkClick,
+		trackSourceLinkClick
+	} from '#lib/services/clarity.service.ts';
 </script>
 
 <footer class="site-footer">
@@ -19,8 +25,16 @@
 			<h2><a href={links.workflow}>mistral-review/workflow</a></h2>
 			<p>The worker that reviews.</p>
 			<ul>
-				<li><a href={links.docs.configuration}>Configuration</a></li>
-				<li><a href={links.workflowReleases}>Releases</a></li>
+				<li>
+					<a href={links.docs.configuration} onclick={() => trackDocLinkClick('configuration')}>
+						Configuration
+					</a>
+				</li>
+				<li>
+					<a href={links.workflowReleases} onclick={() => trackReleaseLinkClick('workflow')}>
+						Releases
+					</a>
+				</li>
 				<li><a href={links.support.workflow}>Support</a></li>
 			</ul>
 		</nav>
@@ -28,10 +42,18 @@
 			<h2><a href={links.cli}>mistral-review/cli</a></h2>
 			<p>The command that installs it.</p>
 			<ul>
-				<li><a href={links.cliReleases}>Releases</a></li>
-				<li><a href={links.docs.update}>Update</a></li>
-				<li><a href={links.docs.doctor}>Diagnose</a></li>
-				<li><a href={links.docs.uninstall}>Uninstall</a></li>
+				<li>
+					<a href={links.cliReleases} onclick={() => trackReleaseLinkClick('cli')}>Releases</a>
+				</li>
+				<li><a href={links.docs.update} onclick={() => trackDocLinkClick('update')}>Update</a></li>
+				<li>
+					<a href={links.docs.doctor} onclick={() => trackDocLinkClick('doctor')}>Diagnose</a>
+				</li>
+				<li>
+					<a href={links.docs.uninstall} onclick={() => trackDocLinkClick('uninstall')}>
+						Uninstall
+					</a>
+				</li>
 				<li><a href={links.support.cli}>Support</a></li>
 			</ul>
 		</nav>
@@ -39,7 +61,9 @@
 			<h2><a href={links.landing}>mistral-review/landing</a></h2>
 			<p>This page.</p>
 			<ul>
-				<li><a href={links.landing}>Site source</a></li>
+				<li>
+					<a href={links.landing} onclick={() => trackSourceLinkClick('footer')}>Site source</a>
+				</li>
 				<li><a href={links.support.landing}>Support</a></li>
 			</ul>
 		</nav>
@@ -52,8 +76,12 @@
 	<p class="wrap site-footer__legal">
 		Independent project. Not affiliated with, endorsed by or supported by Mistral AI or GitHub. Code
 		under <a href={links.license}>Apache-2.0</a>; the bundled fonts keep
-		<a href={links.thirdPartyNotices}>their own licenses</a>. This page sets no cookie and collects
-		nothing.
+		<a href={links.thirdPartyNotices}>their own licenses</a>. This page sets no cookie{#if analyticsEnabled}
+			. Audience measurement (Microsoft Clarity) is disabled by default and only activates with your
+			explicit consent; no personal data, credentials or pull request content is ever collected.
+		{:else}
+			and collects nothing.
+		{/if}
 	</p>
 </footer>
 

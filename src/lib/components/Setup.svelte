@@ -36,12 +36,25 @@
 						(see the setup modes below).
 					</p>
 					<p><b>Linux and macOS</b></p>
-					<CopyCommand command={cli.commands.installShell} name="Linux and macOS install" />
+					<CopyCommand
+						command={cli.commands.installShell}
+						name="Linux and macOS install"
+						tracking={{ type: 'install', platform: 'linux-macos' }}
+					/>
 					<p><b>Windows PowerShell</b></p>
-					<CopyCommand command={cli.commands.installPowerShell} name="Windows PowerShell install" />
+					<CopyCommand
+						command={cli.commands.installPowerShell}
+						name="Windows PowerShell install"
+						tracking={{ type: 'install', platform: 'windows' }}
+					/>
 					<p>
 						Distributed through
-						<ExternalLink href={links.cliReleases} label="GitHub" lastWord="Releases" />.
+						<ExternalLink
+							href={links.cliReleases}
+							label="GitHub"
+							lastWord="Releases"
+							tracking={{ type: 'release', target: 'cli' }}
+						/>.
 					</p>
 				</div>
 				<div class="methods__panel">
@@ -51,10 +64,20 @@
 						needed, then guides you through setup — asking before creating resources or incurring
 						costs, and keeping secrets out of chat.
 					</p>
-					<CopyCommand command={aiInstallPrompt} name="AI agent" kind="prompt" />
+					<CopyCommand
+						command={aiInstallPrompt}
+						name="AI agent"
+						kind="prompt"
+						tracking={{ type: 'ai-prompt' }}
+					/>
 					<p>
 						The prompt points to the setup guide; no prior skill is required.
-						<ExternalLink href={links.provisioningGuide} label="Read the" lastWord="setup guide" />
+						<ExternalLink
+							href={links.provisioningGuide}
+							label="Read the"
+							lastWord="setup guide"
+							tracking={{ type: 'setup-guide' }}
+						/>
 					</p>
 				</div>
 			</div>
@@ -70,7 +93,11 @@
 			<div class="modes__grid">
 				<div class="modes__panel">
 					<h4>Terminal</h4>
-					<CopyCommand command={cli.commands.setupUiTerminal} name="setup terminal" />
+					<CopyCommand
+						command={cli.commands.setupUiTerminal}
+						name="setup terminal"
+						tracking={{ type: 'setup', command: 'setup-terminal' }}
+					/>
 					<p>
 						Prompts stay in your terminal. The browser still opens for the GitHub App registration
 						and installation steps — only those need it. The GitHub callback runs on the same
@@ -79,7 +106,11 @@
 				</div>
 				<div class="modes__panel">
 					<h4>Web wizard</h4>
-					<CopyCommand command={cli.commands.setupUiWeb} name="setup web" />
+					<CopyCommand
+						command={cli.commands.setupUiWeb}
+						name="setup web"
+						tracking={{ type: 'setup', command: 'setup-web' }}
+					/>
 					<p>
 						A guided assistant opens in your browser on <code>127.0.0.1</code> — loopback only, on your
 						machine. It shows the workspace that will be billed and the review trigger costs before anything
@@ -108,6 +139,7 @@
 							href={links.mistralDocs.cliQuickstart}
 							label="Mistral CLI"
 							lastWord="quickstart"
+							tracking={{ type: 'doc', doc: 'cli-quickstart' }}
 						/>
 					</p>
 				</div>
@@ -116,9 +148,13 @@
 					<p>
 						A temporary API key for the provisioning management calls only: webhooks, triggers and
 						secret bindings. Create one in the
-						<ExternalLink href={links.mistralDocs.apiKeys} label="Mistral" lastWord="Console" />,
-						with the Developer role on the target workspace. Setup reads it from the environment at
-						call time and never stores it. It is never sent to this site or any third party.
+						<ExternalLink
+							href={links.mistralDocs.apiKeys}
+							label="Mistral"
+							lastWord="Console"
+							tracking={{ type: 'doc', doc: 'api-keys' }}
+						/>, with the Developer role on the target workspace. Setup reads it from the environment
+						at call time and never stores it. It is never sent to this site or any third party.
 					</p>
 				</div>
 			</div>
@@ -163,8 +199,12 @@
 					<li>The Developer role in the workspace that will be billed.</li>
 					<li>
 						A temporary provisioning key from the
-						<ExternalLink href={links.mistralDocs.apiKeys} label="Mistral" lastWord="Console" />.
-						Setup uses it without storing it.
+						<ExternalLink
+							href={links.mistralDocs.apiKeys}
+							label="Mistral"
+							lastWord="Console"
+							tracking={{ type: 'doc', doc: 'api-keys' }}
+						/>. Setup uses it without storing it.
 					</li>
 				</ul>
 			</div>
@@ -188,7 +228,11 @@
 			<li>
 				<h3>Run setup</h3>
 				<p class="where where--local">On your computer</p>
-				<CopyCommand command={cli.commands.setup} name="first setup" />
+				<CopyCommand
+					command={cli.commands.setup}
+					name="first setup"
+					tracking={{ type: 'setup', command: 'setup' }}
+				/>
 				<p>
 					It checks your tools, shows which workspace will be billed and what the review triggers
 					cost, then creates nothing before you say yes. Automatic reviews on every push stay off
@@ -234,14 +278,22 @@
 		<div class="after">
 			<h3 class="after__title">Later, from the same computer</h3>
 			<div class="after__row">
-				<CopyCommand command={cli.commands.selfUpdate} name="self-update" />
+				<CopyCommand
+					command={cli.commands.selfUpdate}
+					name="self-update"
+					tracking={{ type: 'setup', command: 'self-update' }}
+				/>
 				<p>
 					Updates the CLI binary itself, from the official releases. Credential-free and local only:
 					no Mistral sign-in, no worker state read or changed.
 				</p>
 			</div>
 			<div class="after__row">
-				<CopyCommand command={cli.commands.update} name="update" />
+				<CopyCommand
+					command={cli.commands.update}
+					name="update"
+					tracking={{ type: 'setup', command: 'update' }}
+				/>
 				<p>
 					Discovers the newest compatible stable worker release and, only when a newer one exists,
 					asks for your explicit confirmation before a redeployment billed to the target workspace —
@@ -250,14 +302,22 @@
 				</p>
 			</div>
 			<div class="after__row">
-				<CopyCommand command={cli.commands.doctor} name="doctor" />
+				<CopyCommand
+					command={cli.commands.doctor}
+					name="doctor"
+					tracking={{ type: 'setup', command: 'doctor' }}
+				/>
 				<p>
 					Finds what is broken between GitHub and your worker. Changes nothing, prints no secret and
 					never asks for a key.
 				</p>
 			</div>
 			<div class="after__row">
-				<CopyCommand command={cli.commands.uninstall} name="uninstall" />
+				<CopyCommand
+					command={cli.commands.uninstall}
+					name="uninstall"
+					tracking={{ type: 'setup', command: 'uninstall' }}
+				/>
 				<p>
 					Lists everything setup created, then removes its own files from your computer. You delete
 					the App, the worker and the secrets yourself, from that list.

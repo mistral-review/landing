@@ -1,4 +1,9 @@
 <script lang="ts">
+	import {
+		trackAiPromptCopy,
+		trackInstallCommandCopy,
+		trackSetupCommandCopy
+	} from '#lib/services/clarity.service.ts';
 	import Icon from './Icon.svelte';
 
 	interface Props {
@@ -13,9 +18,19 @@
 		 * "prompt". Both paste kinds share the light chip styling.
 		 */
 		kind?: 'command' | 'comment' | 'prompt';
+		/**
+		 * Analytics category for the copy event, when the command is an
+		 * install command or a setup/lifecycle command. Omitted for comment
+		 * chips (bot mentions) which are not tracked. Categorical only:
+		 * the command text itself is never sent.
+		 */
+		tracking?:
+			| { type: 'install'; platform: 'linux-macos' | 'windows' }
+			| { type: 'setup'; command: string }
+			| { type: 'ai-prompt' };
 	}
 
-	let { command, name, kind = 'command' }: Props = $props();
+	let { command, name, kind = 'command', tracking }: Props = $props();
 
 	let status = $state<'idle' | 'copied' | 'manual'>('idle');
 	let codeElement = $state<HTMLElement | null>(null);
@@ -30,10 +45,19 @@
 				: ''
 	);
 
+	/** Fire the categorical analytics event for a successful copy. */
+	function trackCopy(): void {
+		if (!tracking) return;
+		if (tracking.type === 'install') trackInstallCommandCopy(tracking.platform);
+		else if (tracking.type === 'setup') trackSetupCommandCopy(tracking.command);
+		else if (tracking.type === 'ai-prompt') trackAiPromptCopy();
+	}
+
 	async function copyCommand(): Promise<void> {
 		try {
 			await navigator.clipboard.writeText(command);
 			status = 'copied';
+			trackCopy();
 		} catch {
 			// Clipboard access refused or unavailable (permission denied, non-secure
 			// context): fall back to selecting the text so the user can copy it

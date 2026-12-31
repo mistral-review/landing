@@ -980,3 +980,44 @@ test.describe('sticky header', () => {
 		expect(last!.y + last!.height).toBeLessThanOrEqual(360);
 	});
 });
+
+test.describe('analytics (disabled build — no PUBLIC_CLARITY_PROJECT_ID)', () => {
+	test('emits no Clarity script tag and keeps the CSP strict', async ({ page }) => {
+		await page.goto(LANDING);
+		// No Clarity loader: neither the consent bootstrap nor the vendor tag.
+		await expect(page.locator('script[src*="clarity"]')).toHaveCount(0);
+		// The prerendered CSP does not mention any Clarity origin.
+		const csp = await page
+			.locator('meta[http-equiv="content-security-policy" i]')
+			.getAttribute('content');
+		expect(csp).not.toBeNull();
+		expect(csp).not.toContain('clarity.ms');
+		// The strict default directives are unchanged.
+		expect(csp).toContain("default-src 'self'");
+		expect(csp).toContain("script-src 'self'");
+		expect(csp).toContain("object-src 'none'");
+		expect(csp).not.toContain('unsafe-eval');
+	});
+
+	test('sends no third-party request, even when Clarity endpoints are blocked', async ({
+		page
+	}) => {
+		const requests: string[] = [];
+		page.on('request', (request) => requests.push(request.url()));
+		// Simulate an ad blocker: abort any Clarity request.
+		await page.route('**/clarity.ms/**', (route) => route.abort());
+		await page.goto(LANDING);
+		await page.waitForLoadState('networkidle');
+		for (const url of requests) {
+			expect(url.startsWith(ORIGIN)).toBe(true);
+		}
+		// The page stays fully usable: copy buttons work.
+		await expect(page.getByRole('button', { name: 'Copy setup terminal command' })).toBeVisible();
+	});
+
+	test('footer claims the page collects nothing when analytics is disabled', async ({ page }) => {
+		await page.goto(LANDING);
+		await expect(page.getByText(/collects nothing/i)).toBeVisible();
+		await expect(page.getByText(/Audience measurement/i)).toHaveCount(0);
+	});
+});

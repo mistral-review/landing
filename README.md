@@ -289,6 +289,93 @@ HTTP-only protections such as HSTS and frame-ancestors cannot be implemented
 with HTML meta tags. Do not change the infrastructure or add a new proxy solely
 to satisfy crawler warnings without evaluating the operational trade-offs.
 
+## Analytics (Microsoft Clarity, opt-in)
+
+The site supports **opt-in** audience measurement through
+[Microsoft Clarity](https://learn.microsoft.com/en-us/clarity/setup-and-installation/clarity-setup),
+disabled by default. This is landing-page analytics only — not telemetry for
+the CLI or the hosted review worker.
+
+### Configuration
+
+Set the `PUBLIC_CLARITY_PROJECT_ID` environment variable at **build time**:
+
+```sh
+PUBLIC_CLARITY_PROJECT_ID=your-public-project-id pnpm build
+# or for the root target:
+PUBLIC_CLARITY_PROJECT_ID=your-public-project-id pnpm build:root
+```
+
+The project ID is a **public identifier** (it appears in the page HTML, like
+every Clarity snippet). It is distinct from the private **Data Export API
+token**, which must never appear in this repository or in CI logs.
+
+When the variable is missing or empty, analytics is **disabled cleanly**: no
+script is loaded, no third-party request is made, the CSP is not widened, and
+the footer keeps its "collects nothing" claim. The ID is injected only for
+build commands — `pnpm dev` and `pnpm preview` never send traffic to the
+production project.
+
+### How it works
+
+- `vite.config.ts` reads `PUBLIC_CLARITY_PROJECT_ID` and injects it as
+  `__CLARITY_PROJECT_ID__` (read through `src/lib/analytics.ts`). It also
+  widens the hash-based CSP **only** for the documented Clarity origins:
+  `script-src` adds `https://www.clarity.ms`; `connect-src` and `img-src` add
+  `https://www.clarity.ms` and `https://c.clarity.ms`. No wildcard, no
+  `unsafe-eval`, no unrelated directive is weakened.
+- `src/routes/+layout.svelte` emits two script tags only when analytics is
+  enabled: the same-origin `static/clarity-consent.js` (classic script,
+  executes first) and the asynchronous Clarity tag from
+  `https://www.clarity.ms/tag/<id>` (loaded exactly once).
+- `static/clarity-consent.js` sets up the Clarity queue and calls
+  `clarity('consentv2', { ad_Storage: 'denied', analytics_Storage: 'denied' })`
+  — **consent defaults to denied** for both categories, per
+  [Microsoft's ConsentV2 guidance](https://learn.microsoft.com/en-us/clarity/clarity-consent-api-v2).
+  No analytics or ad-storage consent is ever enabled implicitly. A future
+  consent banner can call `setConsent()` from the service after an explicit
+  user choice.
+- `src/lib/services/clarity.service.ts` centralizes every semantic event with
+  typed helpers (analogous to the Boldify `clarity.service.ts` pattern).
+  Events fire for: install-command copy (label: `platform`), AI setup-prompt
+  copy, setup/lifecycle command copy (label: `command`), setup-guide link
+  clicks, source-link clicks (label: `cta_location`), release/download link
+  clicks (label: `release_target`) and documentation link clicks (label:
+  `doc`). **Only safe categorical labels are sent** — never command contents,
+  key values, URLs with secrets, typed input or personal data. A copied
+  command or clicked download is tracked as a copy/click, not as an
+  installation.
+- UTM parameters (`utm_source`, `utm_medium`, `utm_campaign`, `utm_content`)
+  are preserved as Clarity session tags on page load, so social posts can be
+  correlated with aggregated visits. No other query parameter is read.
+
+### Project settings (Clarity dashboard)
+
+When enabling Clarity in production, configure the project to:
+
+- **Mask all text and images by default** in session recordings; exclude
+  sensitive fields explicitly.
+- Keep **consent mode** enabled with default-denied for EEA/UK/Switzerland
+  visitors.
+- Never record or export actual pull request content, credentials or personal
+  identifiers. The site never sends any.
+
+### Tests
+
+- `pnpm test` and `pnpm test:root` run against a build **without** the project
+  ID: they verify that no Clarity script is emitted, the CSP stays strict, no
+  third-party request is made, and the footer claims the page collects nothing.
+- `pnpm test:analytics` (config: `playwright.analytics.config.ts`) builds with
+  a **fixture** project ID (`fixture-test-id-12345`, never the production ID)
+  and mocks the vendor script through Playwright route interception: it
+  verifies exactly one async loader, consent default-denied, events firing
+  once with categorical labels only, UTM preservation, the widened CSP, and
+  that the page stays usable when the vendor script is blocked. No real
+  Clarity endpoint is contacted.
+
+The **real** Clarity project is validated only after the maintainer deploys an
+authorized build with the production project ID.
+
 ## Testing
 
 `pnpm test` builds the site, serves it at `http://localhost:4173/landing/` and runs
@@ -319,7 +406,10 @@ so the clipboard read-back is only asserted on Chromium.
 
 - All site content, code comments and documentation are in English.
 - No secrets, no key collection, no GitHub callback, no relay of pull request
-  events: the site is fully static and makes no external request.
+  events: the site is fully static. The only optional third-party request is
+  the opt-in Microsoft Clarity analytics tag (see "Analytics" above), disabled
+  by default and consent-gated; without `PUBLIC_CLARITY_PROJECT_ID` at build
+  time the site makes no external request at all.
 - GitHub Actions workflows pin every action to a full commit SHA, keep
   top-level permissions read-only, and are linted offline by
   `pnpm validate:workflows` (a CI step). Deploy workflows are
