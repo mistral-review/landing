@@ -44,6 +44,11 @@
 			</ul>
 		</nav>
 	</div>
+	<nav class="wrap site-footer__social" aria-label="Social media">
+		<a href={links.social.x}>X</a>
+		<a href={links.social.linkedin}>LinkedIn</a>
+		<a href={links.social.bluesky}>Bluesky</a>
+	</nav>
 	<p class="wrap site-footer__legal">
 		Independent project. Not affiliated with, endorsed by or supported by Mistral AI or GitHub. Code
 		under <a href={links.license}>Apache-2.0</a>; the bundled fonts keep
@@ -121,6 +126,17 @@
 
 	.site-footer__links li a {
 		display: inline-block;
+		padding-block: 0.5rem;
+	}
+
+	.site-footer__social {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem 1.5rem;
+		padding-bottom: 1.5rem;
+	}
+
+	.site-footer__social a {
 		padding-block: 0.5rem;
 	}
 

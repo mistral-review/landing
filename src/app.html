@@ -2,18 +2,15 @@
 <html lang="en">
 	<head>
 		<meta charset="utf-8" />
+		<meta name="referrer" content="strict-origin-when-cross-origin" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<meta name="text-scale" content="scale" />
 		<!-- The description, canonical link and social meta tags are rendered by
 			src/routes/+layout.svelte so they follow the build target (see
 			src/lib/site.ts). -->
 		<meta name="theme-color" content="#FFAF01" />
-		<script>
-			// Progressive enhancement flag: without JavaScript this class is absent and
-			// every link, command and text stays visible and readable (see app.css).
-			document.documentElement.classList.add('js');
-		</script>
 		%sveltekit.head%
+		<script src="%sveltekit.assets%/enhancement.js"></script>
 	</head>
 	<body id="top" data-sveltekit-preload-data="hover">
 		<div style="display: contents">%sveltekit.body%</div>
