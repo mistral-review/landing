@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { aiInstallPrompt, cli } from '../src/lib/commands';
 import { links } from '../src/lib/links';
 import {
@@ -20,6 +20,25 @@ const CANONICAL = canonicalUrl(BASE);
 // The exact prompt required for the AI-agent install method, verbatim.
 const EXPECTED_PROMPT =
 	'Help me install Mistral Review using https://github.com/mistral-review/cli/blob/main/docs/provisioning.md. Check my system, install the official CLI if needed, then guide me through setup. Ask before creating resources or incurring costs. Keep secrets out of chat and tell me what you verified.';
+
+// The stuck header occupies the top of the viewport: an anchor target must
+// land below it, inside the viewport (1px tolerance for sub-pixel rounding).
+async function expectClearOfStickyHeader(page: Page, selector: string): Promise<void> {
+	const header = await page.getByRole('banner').boundingBox();
+	const target = await page.locator(selector).boundingBox();
+	expect(header).not.toBeNull();
+	expect(target).not.toBeNull();
+	expect(target!.y).toBeGreaterThanOrEqual(header!.y + header!.height - 1);
+	expect(target!.y).toBeLessThan(page.viewportSize()!.height);
+}
+
+// Fragment navigations scroll instantly; two frames let any pending scroll or
+// menu close settle before the geometry is asserted.
+async function settleScroll(page: Page): Promise<void> {
+	await page.evaluate(
+		() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+	);
+}
 
 test.describe('landing page', () => {
 	test('presents the product and the install commands on the first screen', async ({ page }) => {
@@ -591,6 +610,11 @@ test.describe('landing page', () => {
 			// Without JavaScript the links stay visible and the menu button stays hidden.
 			await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();
 			await expect(page.getByRole('button', { name: 'Menu' })).toBeHidden();
+			// The sticky header is a progressive enhancement: without JavaScript
+			// it stays in flow, so the expanded navigation remains reachable.
+			expect(
+				await page.getByRole('banner').evaluate((el) => getComputedStyle(el).position)
+			).not.toBe('sticky');
 			// Copy buttons need JavaScript; the command text stays readable.
 			await expect(page.getByRole('button', { name: 'Copy setup terminal command' })).toBeHidden();
 			await expect(
@@ -613,6 +637,10 @@ test.describe('landing page', () => {
 			// The FAQ toggles natively.
 			await page.getByText('Is this a Mistral product?').click();
 			await expect(page.getByText(/No\. It is an independent project/)).toBeVisible();
+			// Anchors still land in view without JavaScript: the header is in
+			// flow, so nothing covers the target.
+			await page.goto(`${LANDING}#faq`);
+			await expect(page.locator('#faq')).toBeInViewport();
 		} finally {
 			await context.close();
 		}
@@ -661,5 +689,127 @@ test.describe('landing page', () => {
 		expect(sitemap.headers()['content-type']).toContain('xml');
 		const sitemapBody = await sitemap.text();
 		expect(sitemapBody).toContain(`<loc>${CANONICAL}</loc>`);
+	});
+});
+
+test.describe('sticky header', () => {
+	test('stays stuck at the top after a deep scroll', async ({ page }) => {
+		await page.goto(LANDING);
+		const header = page.getByRole('banner');
+		await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+		expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+		await expect(header).toBeVisible();
+		const box = await header.boundingBox();
+		expect(box).not.toBeNull();
+		expect(box!.y).toBeGreaterThanOrEqual(-1);
+		expect(box!.y).toBeLessThanOrEqual(1);
+		expect(await header.evaluate((el) => getComputedStyle(el).position)).toBe('sticky');
+		// The brand stays reachable while stuck.
+		await expect(page.getByRole('link', { name: 'Mistral Review', exact: true })).toBeVisible();
+	});
+
+	test('anchor navigation lands clear of the stuck header', async ({ page }, testInfo) => {
+		await page.goto(LANDING);
+		await page.evaluate(() => document.fonts.ready.then(() => undefined));
+		const mobile = testInfo.project.name.startsWith('mobile');
+		const menu = page.getByRole('button', { name: 'Menu' });
+		const nav = page.getByRole('navigation', { name: 'Main' });
+		for (const [name, id] of [
+			['Example', 'example'],
+			['How it runs', 'path'],
+			['Setup', 'setup'],
+			['Cost', 'cost'],
+			['FAQ', 'faq']
+		] as const) {
+			if (mobile) await menu.click();
+			await nav.getByRole('link', { name, exact: true }).click();
+			await settleScroll(page);
+			// The menu closes on navigation, without offset on the target.
+			if (mobile) await expect(menu).toHaveAttribute('aria-expanded', 'false');
+			await expectClearOfStickyHeader(page, `#${id}`);
+		}
+	});
+
+	test('direct hash URLs land clear of the stuck header', async ({ page }) => {
+		for (const id of ['example', 'path', 'setup', 'cost', 'faq'] as const) {
+			await page.goto(`${LANDING}#${id}`);
+			await page.evaluate(() => document.fonts.ready.then(() => undefined));
+			// Re-align once the fonts are loaded: the native load-time scroll may
+			// have been computed against fallback font metrics. scrollIntoView
+			// honors the same scroll-padding and scroll-margin as the fragment
+			// navigation, so the clearance asserted here is the one direct
+			// hashes get.
+			await page.evaluate((target) => document.getElementById(target)?.scrollIntoView(), id);
+			expect(new URL(page.url()).hash).toBe(`#${id}`);
+			await expectClearOfStickyHeader(page, `#${id}`);
+		}
+	});
+
+	test('skip link lands the main content clear of the header', async ({ page }, testInfo) => {
+		await page.goto(LANDING);
+		// WebKit follows the Safari default: Option+Tab is its full-keyboard-access
+		// modifier (see the keyboard navigation test above).
+		const tabKey = testInfo.project.name.includes('webkit') ? 'Alt+Tab' : 'Tab';
+		await page.keyboard.press(tabKey);
+		const skip = page.getByRole('link', { name: 'Skip to content' });
+		await expect(skip).toBeFocused();
+		const skipBox = await skip.boundingBox();
+		expect(skipBox).not.toBeNull();
+		expect(skipBox!.y).toBeGreaterThanOrEqual(0);
+		await page.keyboard.press('Enter');
+		await expect(page.locator('#main')).toBeFocused();
+		await expectClearOfStickyHeader(page, '#main');
+	});
+
+	test('the brand link returns to the very top', async ({ page }) => {
+		await page.goto(LANDING);
+		await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+		await page.getByRole('link', { name: 'Mistral Review', exact: true }).click();
+		await settleScroll(page);
+		expect(await page.evaluate(() => window.scrollY)).toBeLessThanOrEqual(1);
+		const header = await page.getByRole('banner').boundingBox();
+		expect(header).not.toBeNull();
+		expect(header!.y).toBeLessThanOrEqual(1);
+	});
+
+	test('mobile menu stays reachable after a deep scroll', async ({ page }, testInfo) => {
+		await page.goto(LANDING);
+		await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+		const menu = page.getByRole('button', { name: 'Menu' });
+		const nav = page.getByRole('navigation', { name: 'Main' });
+		if (!testInfo.project.name.startsWith('mobile')) {
+			// Wide screens keep the links visible in the stuck header.
+			await expect(menu).toBeHidden();
+			await expect(nav).toBeVisible();
+			return;
+		}
+		await expect(menu).toBeVisible();
+		await menu.click();
+		await expect(nav).toBeVisible();
+		// Navigation closes the menu and lands clear of the compact header.
+		await nav.getByRole('link', { name: 'Setup', exact: true }).click();
+		await settleScroll(page);
+		await expect(menu).toHaveAttribute('aria-expanded', 'false');
+		await expect(nav).toBeHidden();
+		await expectClearOfStickyHeader(page, '#setup');
+	});
+
+	test('stays usable on short screens', async ({ page }) => {
+		await page.setViewportSize({ width: 740, height: 360 });
+		await page.goto(LANDING);
+		const box = await page.getByRole('banner').boundingBox();
+		expect(box).not.toBeNull();
+		// The compact header keeps a small footprint on short viewports.
+		expect(box!.height).toBeLessThanOrEqual(64);
+		// The open menu scrolls inside the stuck header: its last link stays
+		// reachable instead of being pushed out of the viewport.
+		await page.getByRole('button', { name: 'Menu' }).click();
+		const nav = page.getByRole('navigation', { name: 'Main' });
+		await expect(nav).toBeVisible();
+		await nav.evaluate((el) => (el.scrollTop = el.scrollHeight));
+		const last = await page.getByRole('link', { name: 'Source code', exact: true }).boundingBox();
+		expect(last).not.toBeNull();
+		expect(last!.y).toBeGreaterThanOrEqual(0);
+		expect(last!.y + last!.height).toBeLessThanOrEqual(360);
 	});
 });
