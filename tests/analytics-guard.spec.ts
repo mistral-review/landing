@@ -18,7 +18,7 @@ import { resolveBasePath } from '../src/lib/site';
 
 const BASE = resolveBasePath(process.env.BASE_PATH);
 const LANDING = `${BASE}/`;
-const FIXTURE_ID = 'fixture-test-id-12345';
+const FIXTURE_ID = 'fixturetestid12345';
 
 test.describe('analytics hostname guard (default hosts, served on localhost)', () => {
 	test('loader inserts ZERO vendor tags on a disallowed host', async ({ page }) => {

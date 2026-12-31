@@ -77,9 +77,12 @@
 		<p class="wrap site-footer__legal">
 			Independent project. Not affiliated with, endorsed by or supported by Mistral AI or GitHub.
 			Code under <a href={links.license}>Apache-2.0</a>; the bundled fonts keep
-			<a href={links.thirdPartyNotices}>their own licenses</a>. This page sets no cookie. Audience
-			measurement (Microsoft Clarity) is disabled by default and only activates with your explicit
-			consent; no personal data, credentials or pull request content is ever collected.
+			<a href={links.thirdPartyNotices}>their own licenses</a>. This site uses Microsoft Clarity to
+			measure its audience. When you visit, technical data (such as your IP address, browser details
+			and a page-view identifier) and usage data (such as pages viewed, clicks, scrolling and the
+			campaign link you came from) are sent to Microsoft. Clarity's analytics and advertising
+			cookies are denied by default. See the
+			<a href={links.microsoftPrivacyStatement}>Microsoft Privacy Statement</a>.
 		</p>
 	{:else}
 		<p class="wrap site-footer__legal">

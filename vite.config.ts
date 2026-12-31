@@ -25,6 +25,17 @@ export default defineConfig(({ command }) => {
 	// src/lib/analytics.ts).
 	const clarityProjectId =
 		command === 'build' ? (process.env.PUBLIC_CLARITY_PROJECT_ID?.trim() ?? '') : '';
+
+	// Validate the project ID format at build time. Clarity project IDs are
+	// alphanumeric. The ID is inserted into a data- attribute in
+	// +layout.svelte without HTML escaping, so a malformed value could break
+	// out of the attribute. Fail the build on any non-alphanumeric character.
+	if (clarityProjectId !== '' && !/^[a-zA-Z0-9]+$/.test(clarityProjectId)) {
+		throw new Error(
+			`Invalid PUBLIC_CLARITY_PROJECT_ID: expected alphanumeric only, got "${clarityProjectId}". ` +
+				'Clarity project IDs contain only letters and digits.'
+		);
+	}
 	const analyticsEnabled = clarityProjectId !== '';
 
 	// Hostname guard: which hosts may send analytics. Defaults to the two

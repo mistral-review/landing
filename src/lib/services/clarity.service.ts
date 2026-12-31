@@ -81,18 +81,33 @@ function getClarity(): ClarityFunction | undefined {
 	return window.clarity;
 }
 
-/** Push a semantic event. No-op when analytics is disabled or blocked. */
-export function trackEvent(name: ClarityEventName): void {
+/**
+ * Invoke the Clarity vendor function with full error isolation.
+ *
+ * A throwing or misbehaving vendor (blocked script, ad-blocker shim,
+ * network failure) must NEVER break the caller's UX — copy feedback,
+ * link navigation, page rendering. Every public helper in this module
+ * goes through this wrapper, so the isolation covers copy events, link
+ * clicks, UTM tags and consent calls uniformly.
+ */
+function callClarity(...args: unknown[]): void {
 	const clarity = getClarity();
 	if (!clarity) return;
-	clarity('event', name);
+	try {
+		clarity(...args);
+	} catch {
+		// Vendor error is silent: analytics must never affect the page.
+	}
+}
+
+/** Push a semantic event. No-op when analytics is disabled or blocked. */
+export function trackEvent(name: ClarityEventName): void {
+	callClarity('event', name);
 }
 
 /** Set a categorical session tag. No-op when analytics is disabled or blocked. */
 export function setTag(key: ClarityTagKey, value: string): void {
-	const clarity = getClarity();
-	if (!clarity) return;
-	clarity('set', key, value);
+	callClarity('set', key, value);
 }
 
 /**
@@ -101,9 +116,7 @@ export function setTag(key: ClarityTagKey, value: string): void {
  * records an explicit choice, never an implicit one.
  */
 export function setConsent(analytics: 'granted' | 'denied', ads: 'granted' | 'denied'): void {
-	const clarity = getClarity();
-	if (!clarity) return;
-	clarity('consentv2', { analytics_Storage: analytics, ad_Storage: ads });
+	callClarity('consentv2', { analytics_Storage: analytics, ad_Storage: ads });
 }
 
 /** Install command copied. `platform` identifies the OS family, not the command text. */

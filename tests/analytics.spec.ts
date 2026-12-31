@@ -20,7 +20,7 @@ import { resolveBasePath } from '../src/lib/site';
 
 const BASE = resolveBasePath(process.env.BASE_PATH);
 const LANDING = `${BASE}/`;
-const FIXTURE_ID = 'fixture-test-id-12345';
+const FIXTURE_ID = 'fixturetestid12345';
 
 /** Calls recorded by the mocked window.clarity queue. */
 interface ClarityCall {
@@ -567,13 +567,87 @@ test.describe('analytics (enabled build — fixture project ID, fully offline mo
 		expect(aborted().length).toBeGreaterThanOrEqual(1);
 	});
 
-	test('footer discloses audience measurement when analytics is enabled', async ({ page }) => {
+	test('footer shows the confirmed denied-mode disclosure with Privacy Statement link', async ({
+		page
+	}) => {
 		await mockClarityWithRealQueue(page);
 		await page.goto(LANDING);
 		const legal = page.locator('.site-footer__legal');
-		// Whitespace-tolerant regex: the HTML source wraps text across lines.
-		await expect(legal).toContainText(/Audience\s+measurement/i);
-		await expect(legal).toContainText(/disabled\s+by\s+default/i);
+
+		// The maintainer-confirmed enabled-footer sentence (cookieless denied
+		// mode). Whitespace-tolerant regexes: HTML wraps text across lines.
+		await expect(legal).toContainText(
+			/This site uses Microsoft Clarity\s+to\s+measure\s+its\s+audience/i
+		);
+		await expect(legal).toContainText(/technical\s+data/i);
+		await expect(legal).toContainText(/IP\s+address/i);
+		await expect(legal).toContainText(/usage\s+data/i);
+		await expect(legal).toContainText(/sent\s+to\s+Microsoft/i);
+		await expect(legal).toContainText(/cookies\s+are\s+denied\s+by\s+default/i);
+
+		// The Microsoft Privacy Statement link is present and points to the
+		// centralized URL.
+		const privacyLink = legal.getByRole('link', { name: 'Microsoft Privacy Statement' });
+		await expect(privacyLink).toBeVisible();
+		await expect(privacyLink).toHaveAttribute(
+			'href',
+			'https://www.microsoft.com/privacy/privacystatement'
+		);
+
+		// Old claims must be absent.
+		await expect(legal).not.toContainText(/only\s+activates\s+with\s+your\s+explicit\s+consent/i);
+		await expect(legal).not.toContainText(/no\s+personal\s+data/i);
 		await expect(legal).not.toContainText(/collects\s+nothing/i);
+		await expect(legal).not.toContainText(/anonymous/i);
+		await expect(legal).not.toContainText(/anonymised/i);
+		// Enabled builds must NOT claim "sets no cookie" (cookie behavior is
+		// not yet validated on an authorized deploy).
+		await expect(legal).not.toContainText(/sets\s+no\s+cookie/i);
+	});
+
+	test('link-click resilience: throwing vendor does not break link navigation', async ({
+		page
+	}) => {
+		// Mock vendor that THROWS on every clarity() call after load.
+		await page.route('**clarity.ms**', (route) => {
+			const url = route.request().url();
+			if (url === `https://www.clarity.ms/tag/${FIXTURE_ID}`) {
+				return route.fulfill({
+					status: 200,
+					contentType: 'application/javascript',
+					body: `
+						(function () {
+							window.clarity = function () {
+								throw new Error('Vendor exploded');
+							};
+							window.__clarityVendorLoaded = 1;
+						})();
+					`
+				});
+			}
+			return route.abort();
+		});
+
+		await page.goto(LANDING);
+		await page.waitForLoadState('networkidle');
+
+		// Click a tracked link (footer "Releases" under CLI repository).
+		// The click handler calls trackReleaseLinkClick → callClarity → throws.
+		// The service-level isolation must prevent the error from breaking
+		// navigation or causing a page error.
+		const pageErrors: string[] = [];
+		page.on('pageerror', (err) => pageErrors.push(err.message));
+
+		const cliNav = page.getByRole('navigation', { name: 'CLI repository' });
+		const releasesLink = cliNav.getByRole('link', { name: 'Releases' });
+		await expect(releasesLink).toBeVisible();
+
+		// Click the link — it should navigate normally despite the throwing vendor.
+		// We intercept the navigation to avoid leaving the test origin.
+		await page.route('https://github.com/**', (route) => route.abort());
+		await releasesLink.click();
+
+		// No page error was caused by the throwing vendor.
+		expect(pageErrors).toHaveLength(0);
 	});
 });

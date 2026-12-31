@@ -333,10 +333,9 @@ from loading on any non-allowed host (localhost included).
   when analytics is enabled: `static/clarity-consent.js` (queue stub +
   ConsentV2 default-denied) and `static/clarity-loader.js` (runtime loader).
   The vendor tag URL **never appears in the static HTML**.
-- `static/clarity-loader.js` is the **runtime loader** and the integration
-  point for a future consent choice. It reads the project ID and allowed
-  hosts from `data-` attributes, checks `location.hostname` **before**
-  inserting the vendor tag, and exits silently on disallowed hosts
+- `static/clarity-loader.js` is the **runtime loader**. It reads the project
+  ID and allowed hosts from `data-` attributes, checks `location.hostname`
+  **before** inserting the vendor tag, and exits silently on disallowed hosts
   (localhost, preview): zero vendor requests, zero console errors. On
   allowed hosts it inserts the async vendor tag exactly once
   (`window.__clarityLoaderLoaded` guard). This prevents `pnpm preview` of
@@ -345,9 +344,13 @@ from loading on any non-allowed host (localhost included).
   `clarity('consentv2', { ad_Storage: 'denied', analytics_Storage: 'denied' })`
   — **consent defaults to denied** for both categories, per
   [Microsoft's ConsentV2 guidance](https://learn.microsoft.com/en-us/clarity/clarity-consent-api-v2).
-  No analytics or ad-storage consent is ever enabled implicitly. A future
-  consent banner can call `setConsent()` from the service after an explicit
-  user choice.
+  The confirmed model (maintainer decision, issue #13) is **cookieless
+  denied mode**: on allowed production hosts, Clarity loads for every visit
+  with analytics and advertising cookies denied by default. Technical data
+  (IP address, browser details, page-view identifier) and usage data (pages
+  viewed, clicks, scrolling, campaign link) are sent to Microsoft. This is
+  disclosed in the enabled-build footer with a link to the Microsoft Privacy
+  Statement.
 - `src/lib/services/clarity.service.ts` centralizes every semantic event with
   typed helpers (analogous to the Boldify `clarity.service.ts` pattern).
   A runtime hostname guard (`clarityAllowedHosts`) blocks all events and
@@ -380,14 +383,15 @@ test builds (to include `localhost`).
 
 When enabling Clarity in production, configure the project to:
 
-- **Masking mode**: Clarity offers **Balanced** (default) and **Strict**
-  masking. Strict masks all text and images in session recordings; Balanced
-  masks only sensitive fields (passwords, credit cards, etc.). Choose
-  deliberately — Strict is the privacy-conservative default for this site.
+- **Masking mode**: Clarity offers **Balanced** (the default) and **Strict**
+  masking as dashboard settings. Balanced masks content Clarity identifies
+  as sensitive, including numbers and email addresses; input fields are
+  masked in every mode. Strict additionally masks all text and images in
+  session recordings. The masking mode is a dashboard setting to choose at
+  enablement time — it is not active until the maintainer selects it in the
+  Clarity project settings.
 - Keep **consent mode** enabled with default-denied for EEA/UK/Switzerland
   visitors.
-- Never record or export actual pull request content, credentials or personal
-  identifiers. The site never sends any.
 
 ### Tests
 
@@ -396,7 +400,7 @@ When enabling Clarity in production, configure the project to:
   script is emitted, the CSP stays strict, no third-party request is made,
   and the footer claims the page collects nothing.
 - `pnpm test:analytics` (config: `playwright.analytics.config.ts`) builds with
-  a **fixture** project ID (`fixture-test-id-12345`, never the production ID)
+  a **fixture** project ID (`fixturetestid12345`, never the production ID)
   and `localhost` in the allowed-host list. The runtime loader inserts the
   vendor tag; all Clarity endpoints are fully contained offline through
   Playwright route interception (glob `**clarity.ms**`). Tests verify:
@@ -450,8 +454,10 @@ so the clipboard read-back is only asserted on Chromium.
 - No secrets, no key collection, no GitHub callback, no relay of pull request
   events: the site is fully static. The only optional third-party request is
   the opt-in Microsoft Clarity analytics tag (see "Analytics" above), disabled
-  by default and consent-gated; without `PUBLIC_CLARITY_PROJECT_ID` at build
-  time the site makes no external request at all.
+  by default; without `PUBLIC_CLARITY_PROJECT_ID` at build time the site makes
+  no external request at all. When enabled, Clarity loads on allowed production
+  hosts with analytics and advertising cookies denied by default (cookieless
+  denied mode, maintainer-confirmed).
 - GitHub Actions workflows pin every action to a full commit SHA, keep
   top-level permissions read-only, and are linted offline by
   `pnpm validate:workflows` (a CI step). Deploy workflows are

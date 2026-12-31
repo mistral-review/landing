@@ -103,6 +103,8 @@ export const links = {
 		/** Mistral CLI install and `mistral login` sign-in. */
 		cliQuickstart: `${MISTRAL_DOCS}/studio/mistral-cli/quickstart`
 	},
+	/** Microsoft Privacy Statement, linked from the enabled-analytics footer. */
+	microsoftPrivacyStatement: 'https://www.microsoft.com/privacy/privacystatement',
 	issues: {
 		deployment: `${SOURCE}/issues/3`,
 		cli: `${SOURCE}/issues/4`,

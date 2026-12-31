@@ -13,7 +13,7 @@ const ORIGIN = `http://localhost:${PORT}`;
 const base = resolveBasePath(process.env.BASE_PATH);
 
 // Fixture ID: deliberately not the production project ID from issue #13.
-const FIXTURE_CLARITY_ID = 'fixture-test-id-12345';
+const FIXTURE_CLARITY_ID = 'fixturetestid12345';
 
 export default defineConfig({
 	testDir: './tests',

@@ -49,14 +49,11 @@
 	/** Fire the categorical analytics event for a successful copy. */
 	function trackCopy(): void {
 		if (!tracking) return;
-		// Analytics must never break copy feedback: isolate any vendor error.
-		try {
-			if (tracking.type === 'install') trackInstallCommandCopy(tracking.platform);
-			else if (tracking.type === 'setup') trackSetupCommandCopy(tracking.command);
-			else if (tracking.type === 'ai-prompt') trackAiPromptCopy();
-		} catch {
-			// Analytics failure is silent: the copy already succeeded.
-		}
+		// Vendor-error isolation lives in the clarity service (callClarity):
+		// a throwing vendor never reaches this caller.
+		if (tracking.type === 'install') trackInstallCommandCopy(tracking.platform);
+		else if (tracking.type === 'setup') trackSetupCommandCopy(tracking.command);
+		else if (tracking.type === 'ai-prompt') trackAiPromptCopy();
 	}
 
 	async function copyCommand(): Promise<void> {

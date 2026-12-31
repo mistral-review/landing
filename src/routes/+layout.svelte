@@ -102,7 +102,7 @@
 		     disabled (no project ID) neither script is emitted. -->
 		<!-- eslint-disable-next-line svelte/no-at-html-tags -- Static same-origin script tag; basePath is build-time injected. -->
 		{@html `<script src="${basePath}/clarity-consent.js"></script>`}
-		<!-- eslint-disable-next-line svelte/no-at-html-tags -- Same-origin loader; project ID and allowed hosts are build-time public values, HTML-escaped. -->
+		<!-- eslint-disable-next-line svelte/no-at-html-tags -- Same-origin loader; project ID is validated alphanumeric at build time (vite.config.ts) and allowed hosts are maintainer-controlled build-time values — both safe for raw attribute insertion. -->
 		{@html `<script src="${basePath}/clarity-loader.js" data-project-id="${clarityProjectId}" data-allowed-hosts="${clarityAllowedHosts.join(',')}"></script>`}
 	{/if}
 </svelte:head>

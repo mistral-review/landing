@@ -23,7 +23,14 @@ manual fallback) and the production root site `https://mistral-review.com/`
 - `pnpm test:root`: the same tests against the root build (`BASE_PATH=/`).
 - `pnpm test:analytics`: analytics tests (`tests/analytics.spec.ts`, config
   `playwright.analytics.config.ts`) against a build with a **fixture** Clarity
-  project ID and a mocked vendor script — no real Clarity endpoint contacted.
+  project ID, localhost in the allowed-host list, and fully offline mocked
+  vendor — no real Clarity endpoint contacted.
+- `pnpm test:analytics-guard`: hostname-guard tests
+  (`tests/analytics-guard.spec.ts`, config
+  `playwright.analytics-guard.config.ts`) against a build with a **fixture**
+  Clarity project ID but **default** allowed hosts (production only). Served
+  on localhost, asserts the runtime loader inserts zero vendor tags, zero
+  vendor requests, zero events — the blocker regression test.
 - `pnpm validate:workflows`: offline lint of `.github/workflows/` (pinned
   SHAs, permissions, deploy gates, secret scoping, required check name).
 
@@ -81,12 +88,14 @@ When verifying changes, run both test targets: `pnpm test` and
   trackers, cookies, API keys, or secrets of any kind. **Exception
   (issue #13, v0.3.0):** opt-in Microsoft Clarity landing-page analytics
   is supported behind the `PUBLIC_CLARITY_PROJECT_ID` build-time variable
-  — disabled by default, consent-default-denied (ConsentV2), strict CSP,
-  categorical event labels only. See the README "Analytics" section and
-  `src/lib/analytics.ts` / `src/lib/services/clarity.service.ts`. This
-  exception is maintainer-authorized for v0.3.0; the default remains
-  no-collection. The Clarity project ID is public; the Data Export API
-  token is private and must never appear in this repository.
+  — disabled by default, cookieless denied mode (ConsentV2: analytics and
+  advertising cookies denied by default on every visit), strict CSP,
+  categorical event labels only, runtime hostname-gated loader. See the
+  README "Analytics" section and `src/lib/analytics.ts` /
+  `src/lib/services/clarity.service.ts`. This exception is
+  maintainer-authorized for v0.3.0; the default remains no-collection.
+  The Clarity project ID is public; the Data Export API token is private
+  and must never appear in this repository.
 - Workflows: pin every action to a full 40-character commit SHA, keep
   top-level permissions read-only, and never reference the `secrets`
   context in build/validate jobs — secrets are scoped to the `production`
