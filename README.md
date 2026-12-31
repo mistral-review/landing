@@ -289,12 +289,13 @@ HTTP-only protections such as HSTS and frame-ancestors cannot be implemented
 with HTML meta tags. Do not change the infrastructure or add a new proxy solely
 to satisfy crawler warnings without evaluating the operational trade-offs.
 
-## Analytics (Microsoft Clarity, opt-in)
+## Analytics (Microsoft Clarity, maintainer-enabled at build time)
 
-The site supports **opt-in** audience measurement through
+The site supports audience measurement through
 [Microsoft Clarity](https://learn.microsoft.com/en-us/clarity/setup-and-installation/clarity-setup),
-disabled by default. This is landing-page analytics only — not telemetry for
-the CLI or the hosted review worker.
+**disabled by default** and enabled only when the maintainer sets
+`PUBLIC_CLARITY_PROJECT_ID` at build time. This is landing-page analytics
+only — not telemetry for the CLI or the hosted review worker.
 
 ### Configuration
 
@@ -453,11 +454,11 @@ so the clipboard read-back is only asserted on Chromium.
 - All site content, code comments and documentation are in English.
 - No secrets, no key collection, no GitHub callback, no relay of pull request
   events: the site is fully static. The only optional third-party request is
-  the opt-in Microsoft Clarity analytics tag (see "Analytics" above), disabled
+  the Microsoft Clarity analytics tag (see "Analytics" above), disabled
   by default; without `PUBLIC_CLARITY_PROJECT_ID` at build time the site makes
-  no external request at all. When enabled, Clarity loads on allowed production
-  hosts with analytics and advertising cookies denied by default (cookieless
-  denied mode, maintainer-confirmed).
+  no external request at all. When enabled by the maintainer at build time,
+  Clarity loads on allowed production hosts with analytics and advertising
+  cookies denied by default (cookieless denied mode, maintainer-confirmed).
 - GitHub Actions workflows pin every action to a full commit SHA, keep
   top-level permissions read-only, and are linted offline by
   `pnpm validate:workflows` (a CI step). Deploy workflows are

@@ -66,8 +66,8 @@ declare global {
  * overridable at build time for tests) may send analytics. localhost,
  * preview deployments and any other origin must never reach the production
  * Clarity project, even when the build embeds the project ID. This is a
- * runtime guard on top of the build-time opt-in — the issue forbids
- * development/preview/test traffic to production.
+ * runtime guard on top of the maintainer-controlled build-time enablement —
+ * the issue forbids development/preview/test traffic to production.
  */
 function isAllowedHost(): boolean {
 	if (!browser) return false;
@@ -111,9 +111,12 @@ export function setTag(key: ClarityTagKey, value: string): void {
 }
 
 /**
- * Update ConsentV2 signals, e.g. from a future consent banner.
- * The site defaults to denied for both categories; this helper only ever
- * records an explicit choice, never an implicit one.
+ * Update ConsentV2 signals. The confirmed model is cookieless denied mode:
+ * both categories default to denied on every visit. This helper can record a
+ * changed signal if the maintainer later adds a consent mechanism, but no
+ * visitor banner or explicit opt-in is part of the current model. Consent is
+ * never implicitly GRANTED — the default-denied call is not a visitor's
+ * explicit choice.
  */
 export function setConsent(analytics: 'granted' | 'denied', ads: 'granted' | 'denied'): void {
 	callClarity('consentv2', { analytics_Storage: analytics, ad_Storage: ads });

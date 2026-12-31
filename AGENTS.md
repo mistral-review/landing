@@ -86,9 +86,10 @@ When verifying changes, run both test targets: `pnpm test` and
   each build target canonicalizes to itself.
 - The site is static and collects nothing **by default**: do not add
   trackers, cookies, API keys, or secrets of any kind. **Exception
-  (issue #13, v0.3.0):** opt-in Microsoft Clarity landing-page analytics
+  (issue #13, v0.3.0):** Microsoft Clarity landing-page analytics
   is supported behind the `PUBLIC_CLARITY_PROJECT_ID` build-time variable
-  — disabled by default, cookieless denied mode (ConsentV2: analytics and
+  — disabled by default, enabled only by the maintainer at build time,
+  cookieless denied mode (ConsentV2: analytics and
   advertising cookies denied by default on every visit), strict CSP,
   categorical event labels only, runtime hostname-gated loader. See the
   README "Analytics" section and `src/lib/analytics.ts` /

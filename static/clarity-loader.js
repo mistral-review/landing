@@ -13,9 +13,10 @@
 //   data-project-id    — the public Clarity project ID
 //   data-allowed-hosts — comma-separated hostnames allowed to load Clarity
 //
-// This loader is the integration point for a future consent choice
-// (maintainer decision pending, issue #13): a consent check can be added
-// here before the vendor tag is inserted, without changing the layout.
+// Confirmed model (issue #13): cookieless denied mode. On allowed production
+// hosts, Clarity loads every visit with analytics and advertising cookies
+// denied by default (set by static/clarity-consent.js before this loader
+// runs). No visitor banner or explicit opt-in is implied.
 //
 // Loaded AFTER static/clarity-consent.js (which sets up the window.clarity
 // queue stub and the ConsentV2 default-denied call). Both are classic

@@ -16,8 +16,8 @@ import { resolveBasePath } from './src/lib/site.ts';
 const base = resolveBasePath(process.env.BASE_PATH);
 
 export default defineConfig(({ command }) => {
-	// Microsoft Clarity is opt-in at build time through the
-	// PUBLIC_CLARITY_PROJECT_ID environment variable (a public identifier,
+	// Microsoft Clarity is enabled by the maintainer at build time through
+	// the PUBLIC_CLARITY_PROJECT_ID environment variable (a public identifier,
 	// never the private Data Export API token). It is injected only for build
 	// commands: dev and preview traffic never reaches the production project.
 	// When the ID is missing, analytics is disabled cleanly — no script, no

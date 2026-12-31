@@ -87,8 +87,9 @@
 	<!-- eslint-disable-next-line svelte/no-at-html-tags -- Static JSON-LD; structuredData escapes "<" so it cannot close the script tag. -->
 	{@html `<script type="application/ld+json">${structuredData}</script>`}
 	{#if analyticsEnabled && clarityProjectId}
-		<!-- Microsoft Clarity, opt-in at build time (PUBLIC_CLARITY_PROJECT_ID).
-		     Two same-origin classic scripts, in document order:
+		<!-- Microsoft Clarity, enabled by the maintainer at build time
+		     (PUBLIC_CLARITY_PROJECT_ID). Two same-origin classic scripts, in
+		     document order:
 		     1. clarity-consent.js — sets up the window.clarity queue stub and
 		        the ConsentV2 default-denied call. Runs on every host; it makes
 		        no network request.
@@ -97,9 +98,11 @@
 		        inserting the vendor tag. On a disallowed host (localhost,
 		        preview) it exits silently: zero vendor requests. The vendor
 		        tag URL never appears in the static HTML.
-		     The loader is the integration point for a future consent choice
-		     (maintainer decision pending, issue #13). When analytics is
-		     disabled (no project ID) neither script is emitted. -->
+		     Confirmed model (issue #13): cookieless denied mode. On allowed
+		     production hosts, Clarity loads every visit with analytics and
+		     advertising cookies denied by default. No visitor banner or
+		     explicit opt-in is implied. When analytics is disabled (no
+		     project ID) neither script is emitted. -->
 		<!-- eslint-disable-next-line svelte/no-at-html-tags -- Static same-origin script tag; basePath is build-time injected. -->
 		{@html `<script src="${basePath}/clarity-consent.js"></script>`}
 		<!-- eslint-disable-next-line svelte/no-at-html-tags -- Same-origin loader; project ID is validated alphanumeric at build time (vite.config.ts) and allowed hosts are maintainer-controlled build-time values — both safe for raw attribute insertion. -->

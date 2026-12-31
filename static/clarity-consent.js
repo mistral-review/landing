@@ -8,11 +8,11 @@
 // vendor script replays the queued calls once it initializes.
 //
 // Default is DENIED for both categories, per Microsoft's ConsentV2 guidance
-// (https://learn.microsoft.com/en-us/clarity/clarity-consent-api-v2): no
-// analytics or ad-storage consent is enabled implicitly. A future consent
-// banner can call window.clarity('consentv2', { analytics_Storage: 'granted',
-// ad_Storage: 'denied' }) after an explicit user choice; see
-// src/lib/services/clarity.service.ts (setConsent).
+// (https://learn.microsoft.com/en-us/clarity/clarity-consent-api-v2). The
+// confirmed model (issue #13) is cookieless denied mode: analytics and
+// ad-storage cookies are denied by default on every visit. Consent is never
+// implicitly GRANTED — this default-denied call is not a visitor's explicit
+// choice, and no visitor banner or opt-in is part of the model.
 (window.clarity =
 	window.clarity ||
 	function () {
