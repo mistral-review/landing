@@ -12,7 +12,12 @@
  * every external URL stays centralized in one file.
  *
  * Other facts verified against the CLI source (../cli, read-only):
- * - `update` fails without `--release-version X.Y.Z` (internal/cli/cli.go).
+ * - `update` without a pin discovers the newest compatible stable worker;
+ *   an explicit `--release-version X.Y.Z` pin remains available
+ *   (internal/cli/cli.go, internal/release/discovery.go).
+ * - `self-update` replaces only the local CLI binary, credential-free,
+ *   from the official CLI releases; no worker state is read or changed
+ *   (internal/selfupdate/selfupdate.go).
  * - `uninstall` removes local files only; remote resources (App, worker,
  *   secrets) are deleted manually from the inventory it prints
  *   (internal/uninstall/uninstall.go).
@@ -58,9 +63,16 @@ export const cli = {
 		setupUiWeb: 'mistral-review setup --ui web',
 		/**
 		 * Update the worker while keeping target, configuration and secrets.
-		 * The target release version is required by the CLI.
+		 * Without a pin, discovers the newest compatible stable worker release;
+		 * the worker versions independently from the CLI and is still at 0.1.0.
 		 */
-		update: 'mistral-review update --release-version X.Y.Z',
+		update: 'mistral-review update',
+		/**
+		 * Update the local CLI binary itself, from the official CLI releases.
+		 * Credential-free and local only: no Mistral sign-in, no worker state
+		 * read or changed.
+		 */
+		selfUpdate: 'mistral-review self-update',
 		/** Diagnose rights, worker, bindings, webhook and trigger. Read-only. */
 		doctor: 'mistral-review doctor',
 		/**

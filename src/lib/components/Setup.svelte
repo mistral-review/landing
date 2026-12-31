@@ -13,7 +13,7 @@
 			<h2 id="setup-title">From install to first mention</h2>
 			<p>
 				Install the CLI first — from the hero above, or with one of the two methods below. Setup
-				then provisions everything else, with three moments that need you in a browser, because only
+				then provisions everything else, with two moments that need you in a browser, because only
 				you can approve them.
 			</p>
 		</div>
@@ -32,9 +32,7 @@
 				<div class="methods__panel">
 					<h4>Terminal</h4>
 					<p>
-						Run the install command for your system, then <code>
-							mistral-review setup --ui terminal
-						</code>
+						Run the install command for your system, then <code>mistral-review setup</code>
 						(see the setup modes below).
 					</p>
 					<p><b>Linux and macOS</b></p>
@@ -69,19 +67,14 @@
 				engine and open the browser only for the steps only it can do. Running
 				<code>mistral-review setup</code> without a flag is a shortcut that defaults to the web wizard.
 			</p>
-			<p class="modes__recommendation">
-				<b>On v0.1.0, prefer the terminal mode.</b> The web wizard has a known issue that can reject
-				legitimate form submissions (<code>forbidden: invalid origin or token</code>); the terminal
-				mode is not affected.
-			</p>
 			<div class="modes__grid">
 				<div class="modes__panel">
-					<h4>Terminal <span class="modes__default">recommended on v0.1.0</span></h4>
+					<h4>Terminal</h4>
 					<CopyCommand command={cli.commands.setupUiTerminal} name="setup terminal" />
 					<p>
 						Prompts stay in your terminal. The browser still opens for the GitHub App registration
-						and the Mistral Studio secrets steps — only those need it. The GitHub callback runs on
-						the same loopback assistant either way.
+						and installation steps — only those need it. The GitHub callback runs on the same
+						loopback assistant either way.
 					</p>
 				</div>
 				<div class="modes__panel">
@@ -131,16 +124,17 @@
 			</div>
 			<p class="auth__runtime">
 				<b>At runtime, neither is used.</b> The worker runs inside your Mistral workspace and
-				authenticates to GitHub with your own App's secrets, stored by hand in the Mistral Studio
-				Secrets Manager. Mistral bills the workspace for model usage — the provisioning key is not a
-				billing key. Later management commands (<code>update</code>, <code>doctor</code>) may ask
-				for a fresh key.
+				authenticates to GitHub with your own App's secrets, provisioned by setup in the Mistral
+				Studio Secrets Manager. Mistral bills the workspace for model usage — the provisioning key
+				is not a billing key. Later management commands (<code>update</code>, <code>doctor</code>)
+				may ask for a fresh key.
 			</p>
 			<p class="auth__never">
 				<b>Never paste a key into this site, a chat or a command-line argument.</b> Set
 				<code>MISTRAL_API_KEY</code> in your own terminal before running setup, using your shell's
-				hidden input so the key value is not saved in your shell history. When setup is done, clear
-				it from the session: <code>unset MISTRAL_API_KEY</code> on Linux/macOS, or
+				hidden input so the key value is not saved in your shell history, or enter it at the setup
+				hidden prompt. When setup is done, clear it from the session:
+				<code>unset MISTRAL_API_KEY</code> on Linux/macOS, or
 				<code>Remove-Item Env:MISTRAL_API_KEY</code> in PowerShell.
 			</p>
 		</div>
@@ -181,8 +175,8 @@
 						target workspace from this session and deploys through it.
 					</li>
 					<li>
-						Your provisioning key set as <code>MISTRAL_API_KEY</code> in your own terminal, entered with
-						hidden input so it stays out of your shell history. Never typed into a website or a chat.
+						Your provisioning key as <code>MISTRAL_API_KEY</code> in your own terminal, or entered at
+						the setup hidden prompt — never typed into a website or a chat.
 					</li>
 				</ul>
 			</div>
@@ -192,12 +186,11 @@
 			<li>
 				<h3>Run setup</h3>
 				<p class="where where--local">On your computer</p>
-				<CopyCommand command={cli.commands.setupUiTerminal} name="first setup" />
+				<CopyCommand command={cli.commands.setup} name="first setup" />
 				<p>
-					On v0.1.0, use the terminal mode above. It checks your tools, shows which workspace will
-					be billed and what the review triggers cost, then creates nothing before you say yes.
-					Automatic reviews on every push stay off until you explicitly accept their cost — see
-					<a href="#cost">what Mistral bills</a>.
+					It checks your tools, shows which workspace will be billed and what the review triggers
+					cost, then creates nothing before you say yes. Automatic reviews on every push stay off
+					until you explicitly accept their cost — see <a href="#cost">what Mistral bills</a>.
 				</p>
 				<AssistantPreview />
 			</li>
@@ -211,11 +204,12 @@
 			</li>
 			<li>
 				<h3>Store the secrets</h3>
-				<p class="where where--mistral">In your browser, in Mistral Studio</p>
+				<p class="where where--local">On your computer</p>
 				<p>
-					On v0.1.0, setup deploys the worker, which can take 15 minutes, then lists the secrets to
-					paste into the Studio Secrets Manager by hand. Later CLI versions may provision these
-					secrets automatically.
+					Setup deploys the worker, which can take 15 minutes, then provisions the secrets
+					automatically: it shows the exact names and asks for your confirmation before each write.
+					If a binding cannot be read back safely, only that part falls back to a manual Studio
+					checklist.
 				</p>
 				<p>
 					The deploy uses <code>--from-disk</code>, a flag experimental in the Mistral CLI: if it
@@ -238,11 +232,18 @@
 		<div class="after">
 			<h3 class="after__title">Later, from the same computer</h3>
 			<div class="after__row">
+				<CopyCommand command={cli.commands.selfUpdate} name="self-update" />
+				<p>
+					Updates the CLI binary itself, from the official releases. Credential-free and local only:
+					no Mistral sign-in, no worker state read or changed.
+				</p>
+			</div>
+			<div class="after__row">
 				<CopyCommand command={cli.commands.update} name="update" />
 				<p>
-					Deploys a newer worker; the target version is required (<code>
-						--release-version X.Y.Z
-					</code>). Your App, settings, secrets, webhook and trigger stay as they are.
+					Deploys a newer worker, discovering the newest compatible stable release. The worker
+					versions independently from the CLI and is still at 0.1.0. Your App, settings, secrets,
+					webhook and trigger stay as they are.
 				</p>
 			</div>
 			<div class="after__row">
@@ -308,20 +309,6 @@
 		min-width: 0;
 		border-top: var(--dot) solid var(--ink);
 		padding-top: 1rem;
-	}
-
-	.modes__default {
-		display: inline-block;
-		padding: 0 0.5rem;
-		background: var(--sand);
-		font: 700 0.875rem/1.5 var(--body);
-		vertical-align: middle;
-	}
-
-	.modes__recommendation {
-		max-width: 46rem;
-		padding: 1rem 1.25rem;
-		background: var(--wheat);
 	}
 
 	.auth {
@@ -414,9 +401,6 @@
 	}
 	.where--github {
 		background: var(--sand);
-	}
-	.where--mistral {
-		background: var(--tangerine-lit);
 	}
 
 	.steps :global(.copy-command) {
