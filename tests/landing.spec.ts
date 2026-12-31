@@ -730,18 +730,23 @@ test.describe('sticky header', () => {
 		}
 	});
 
-	test('direct hash URLs land clear of the stuck header', async ({ page }) => {
+	test('direct hash URLs land clear of the stuck header', async ({ browser }, testInfo) => {
+		// A fresh context and page per hash: a real first visit to the direct
+		// URL, with a cold cache and no re-scrolling. The asserted position is
+		// the one the browser itself computes on load, once the fonts have
+		// swapped in and the layout has settled.
 		for (const id of ['example', 'path', 'setup', 'cost', 'faq'] as const) {
-			await page.goto(`${LANDING}#${id}`);
-			await page.evaluate(() => document.fonts.ready.then(() => undefined));
-			// Re-align once the fonts are loaded: the native load-time scroll may
-			// have been computed against fallback font metrics. scrollIntoView
-			// honors the same scroll-padding and scroll-margin as the fragment
-			// navigation, so the clearance asserted here is the one direct
-			// hashes get.
-			await page.evaluate((target) => document.getElementById(target)?.scrollIntoView(), id);
-			expect(new URL(page.url()).hash).toBe(`#${id}`);
-			await expectClearOfStickyHeader(page, `#${id}`);
+			const context = await browser.newContext({ ...testInfo.project.use });
+			try {
+				const page = await context.newPage();
+				await page.goto(`${LANDING}#${id}`);
+				await page.evaluate(() => document.fonts.ready.then(() => undefined));
+				await settleScroll(page);
+				expect(new URL(page.url()).hash).toBe(`#${id}`);
+				await expectClearOfStickyHeader(page, `#${id}`);
+			} finally {
+				await context.close();
+			}
 		}
 	});
 
