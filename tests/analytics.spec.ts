@@ -215,6 +215,7 @@ test.describe('analytics (enabled build — fixture project ID, fully offline mo
 		if (!isWebKit) await context.grantPermissions(['clipboard-read', 'clipboard-write']);
 		const { getCalls } = await mockClarityWithRealQueue(page);
 		await page.goto(LANDING);
+		await page.waitForLoadState('networkidle');
 
 		// Copy the Linux/macOS install command from the hero.
 		const group = page.getByRole('group', { name: 'install Linux and macOS command', exact: true });
@@ -250,6 +251,7 @@ test.describe('analytics (enabled build — fixture project ID, fully offline mo
 		if (!isWebKit) await context.grantPermissions(['clipboard-read', 'clipboard-write']);
 		const { getCalls } = await mockClarityWithRealQueue(page);
 		await page.goto(LANDING);
+		await page.waitForLoadState('networkidle');
 
 		const group = page.getByRole('group', { name: 'AI agent prompt', exact: true });
 		await group.getByRole('button', { name: 'Copy AI agent prompt' }).click();
