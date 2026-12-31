@@ -21,7 +21,9 @@
  * - `uninstall` removes local files only; remote resources (App, worker,
  *   secrets) are deleted manually from the inventory it prints
  *   (internal/uninstall/uninstall.go).
- * - `doctor` is read-only and never prints a secret (internal/doctor/doctor.go).
+ * - `doctor` is read-only, never prints a secret and never prompts for a
+ *   key: it only reports whether MISTRAL_API_KEY is set
+ *   (internal/doctor/doctor.go).
  */
 
 import { links } from './links.ts';
@@ -51,9 +53,10 @@ export const cli = {
 		 */
 		setup: 'mistral-review setup',
 		/**
-		 * Setup with terminal prompts: the conversation stays in the terminal.
-		 * The browser still opens for the GitHub App registration and the
-		 * Mistral Studio secrets steps — only those need it.
+		 * Setup with terminal prompts: the conversation stays in the terminal,
+		 * including the secrets confirmations. The browser still opens for the
+		 * GitHub App registration and installation steps — only those need it
+		 * (internal/provision/provision.go, internal/terminalui/terminalui.go).
 		 */
 		setupUiTerminal: 'mistral-review setup --ui terminal',
 		/**
@@ -63,8 +66,10 @@ export const cli = {
 		setupUiWeb: 'mistral-review setup --ui web',
 		/**
 		 * Update the worker while keeping target, configuration and secrets.
-		 * Without a pin, discovers the newest compatible stable worker release;
-		 * the worker versions independently from the CLI and is still at 0.1.0.
+		 * Without a pin, discovers the newest compatible stable worker release
+		 * and asks for explicit confirmation of the billed redeployment only
+		 * when a newer release exists; the worker releases independently from
+		 * the CLI (internal/cli/workerupdate.go).
 		 */
 		update: 'mistral-review update',
 		/**
@@ -73,7 +78,10 @@ export const cli = {
 		 * read or changed.
 		 */
 		selfUpdate: 'mistral-review self-update',
-		/** Diagnose rights, worker, bindings, webhook and trigger. Read-only. */
+		/**
+		 * Diagnose rights, worker, bindings, webhook and trigger. Read-only:
+		 * never prompts for a key, only reports whether one is set.
+		 */
 		doctor: 'mistral-review doctor',
 		/**
 		 * List created resources, ask for confirmation, then remove the local

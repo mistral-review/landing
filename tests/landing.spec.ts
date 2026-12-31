@@ -127,7 +127,7 @@ test.describe('landing page', () => {
 			await expect(group).toBeVisible();
 			await expect(group.locator('code')).toHaveText(cli.commands[key]);
 		}
-		// On v0.2.0, update discovers the newest compatible stable worker without a pin.
+		// Without a pin, update discovers the newest compatible stable worker.
 		await expect(
 			page.getByRole('group', { name: 'update command', exact: true }).locator('code')
 		).toHaveText('mistral-review update');
@@ -279,15 +279,22 @@ test.describe('landing page', () => {
 		page
 	}) => {
 		await page.goto(LANDING);
-		// Secrets are provisioned automatically with explicit confirmation,
+		// Secrets are provisioned automatically into the Mistral workspace,
 		// not pasted by hand into the Studio Secrets Manager.
 		// String matching with exact:false normalizes whitespace, unlike a regex.
 		await expect(
 			page.getByText('provisions the secrets automatically', { exact: false })
 		).toBeVisible();
+		// The CLI confirms the explicit list of exact names as a group, then
+		// confirms the binding separately — never a prompt before each write.
+		await expect(page.getByText('confirm the list as a group', { exact: false })).toBeVisible();
+		await expect(page.getByText('confirms the binding separately', { exact: false })).toBeVisible();
+		await expect(page.getByText(/before each write/i)).toHaveCount(0);
+		// Storage is described in the Mistral workspace, never as local.
 		await expect(
-			page.getByText('asks for your confirmation before each write', { exact: false })
+			page.getByText('automatically in your Mistral workspace', { exact: false })
 		).toBeVisible();
+		await expect(page.getByText(/stored (locally|on your computer)/i)).toHaveCount(0);
 		// Safe exception: only the binding portion falls back to a manual
 		// Studio checklist when it cannot be read back safely.
 		await expect(
@@ -303,16 +310,22 @@ test.describe('landing page', () => {
 		// operations: self-update is credential-free and local only.
 		await expect(page.getByText('Updates the CLI binary itself', { exact: false })).toBeVisible();
 		await expect(page.getByText('Credential-free and local', { exact: false })).toBeVisible();
-		// The worker versions independently from the CLI and is still at 0.1.0.
+		// The worker releases independently from the CLI, with no hardcoded
+		// version claim.
+		await expect(page.getByText('independently from the CLI', { exact: false })).toBeVisible();
+		await expect(page.getByText(/still at \d+\.\d+\.\d+/i)).toHaveCount(0);
+		// The worker update discovers the newest compatible stable release and
+		// asks for explicit confirmation of the billed redeployment only when
+		// a newer release exists; discovery alone never deploys.
 		await expect(
-			page.getByText('versions independently from the CLI', { exact: false })
+			page.getByText('Discovers the newest compatible stable worker release', { exact: false })
 		).toBeVisible();
-		await expect(page.getByText('still at 0.1.0', { exact: false })).toBeVisible();
-		// The worker update discovers the newest compatible stable release.
+		await expect(page.getByText('only when a newer one exists', { exact: false })).toBeVisible();
 		await expect(
-			page.getByText('discovering the newest compatible stable release', { exact: false })
+			page.getByText(/explicit confirmation before a redeployment billed/i)
 		).toBeVisible();
-		// No stale v0.1.0 web-bug warning remains.
+		await expect(page.getByText(/discovery alone never deploys/i)).toBeVisible();
+		// No stale web-bug warning remains.
 		await expect(page.getByText(/prefer the terminal mode/i)).toHaveCount(0);
 		await expect(page.getByText(/forbidden: invalid origin or token/i)).toHaveCount(0);
 		await expect(page.getByText(/recommended on v0\.1\.0/i)).toHaveCount(0);
@@ -331,6 +344,8 @@ test.describe('landing page', () => {
 		// Runtime credentials are explained separately: the worker uses the
 		// GitHub App secrets in the Studio Secrets Manager, not the key.
 		await expect(page.getByText(/At runtime, neither is used/i)).toBeVisible();
+		// Doctor never prompts for a key: it only reports whether one is set.
+		await expect(page.getByText(/doctor never prompts for a key/i)).toBeVisible();
 		// A verified link to create the key in the Mistral Console.
 		await expect(
 			page.getByRole('link', { name: 'Mistral Console', exact: true }).first()

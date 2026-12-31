@@ -126,8 +126,9 @@
 				<b>At runtime, neither is used.</b> The worker runs inside your Mistral workspace and
 				authenticates to GitHub with your own App's secrets, provisioned by setup in the Mistral
 				Studio Secrets Manager. Mistral bills the workspace for model usage — the provisioning key
-				is not a billing key. Later management commands (<code>update</code>, <code>doctor</code>)
-				may ask for a fresh key.
+				is not a billing key. Later, <code>update</code> reads the key from the environment and asks
+				once with a hidden prompt when it is unset; <code>doctor</code> never prompts for a key — it only
+				reports whether one is set.
 			</p>
 			<p class="auth__never">
 				<b>Never paste a key into this site, a chat or a command-line argument.</b> Set
@@ -204,12 +205,12 @@
 			</li>
 			<li>
 				<h3>Store the secrets</h3>
-				<p class="where where--local">On your computer</p>
+				<p class="where where--mistral">In your Mistral workspace</p>
 				<p>
 					Setup deploys the worker, which can take 15 minutes, then provisions the secrets
-					automatically: it shows the exact names and asks for your confirmation before each write.
-					If a binding cannot be read back safely, only that part falls back to a manual Studio
-					checklist.
+					automatically in your Mistral workspace: it shows the exact names and asks you to confirm
+					the list as a group, then confirms the binding separately. If a binding cannot be read
+					back safely, only that part falls back to a manual Studio checklist.
 				</p>
 				<p>
 					The deploy uses <code>--from-disk</code>, a flag experimental in the Mistral CLI: if it
@@ -241,15 +242,17 @@
 			<div class="after__row">
 				<CopyCommand command={cli.commands.update} name="update" />
 				<p>
-					Deploys a newer worker, discovering the newest compatible stable release. The worker
-					versions independently from the CLI and is still at 0.1.0. Your App, settings, secrets,
-					webhook and trigger stay as they are.
+					Discovers the newest compatible stable worker release and, only when a newer one exists,
+					asks for your explicit confirmation before a redeployment billed to the target workspace —
+					discovery alone never deploys. The worker releases on its own cycle, independently from
+					the CLI. Your App, settings, secrets, webhook and trigger stay as they are.
 				</p>
 			</div>
 			<div class="after__row">
 				<CopyCommand command={cli.commands.doctor} name="doctor" />
 				<p>
-					Finds what is broken between GitHub and your worker. Changes nothing and prints no secret.
+					Finds what is broken between GitHub and your worker. Changes nothing, prints no secret and
+					never asks for a key.
 				</p>
 			</div>
 			<div class="after__row">
@@ -401,6 +404,9 @@
 	}
 	.where--github {
 		background: var(--sand);
+	}
+	.where--mistral {
+		background: var(--tangerine-lit);
 	}
 
 	.steps :global(.copy-command) {
