@@ -642,6 +642,13 @@ test.describe('analytics (enabled build — fixture project ID, fully offline mo
 		// a non-localhost origin that is NOT the mocked vendor tag is a
 		// containment failure. This catches WebKit's behavior of attempting
 		// real TCP connections even when a navigation route is aborted.
+		//
+		// CRITICAL: this catch-all is registered AFTER the vendor mock above.
+		// Playwright matches routes in REVERSE registration order, so this
+		// handler runs FIRST. route.fallback() (not route.continue()) passes
+		// the request to the NEXT matching route — the vendor mock — instead
+		// of sending it to the real network. route.continue() here would leak
+		// the vendor tag to www.clarity.ms.
 		const deniedExternal: string[] = [];
 		await page.route('**/*', (route) => {
 			const url = route.request().url();
@@ -652,7 +659,7 @@ test.describe('analytics (enabled build — fixture project ID, fully offline mo
 				deniedExternal.push(url);
 				return route.abort();
 			}
-			return route.continue();
+			return route.fallback();
 		});
 
 		await page.goto(LANDING);
@@ -669,15 +676,26 @@ test.describe('analytics (enabled build — fixture project ID, fully offline mo
 		const releasesLink = cliNav.getByRole('link', { name: 'Releases' });
 		await expect(releasesLink).toBeVisible();
 
-		// Install a page-level click listener (capture phase) that calls
-		// preventDefault(). This avoids any real navigation — and thus any
-		// real network connection — while still exercising the onclick
-		// handler chain. We record whether the click was ALREADY cancelled
-		// before our listener runs: it must NOT be, proving the throwing
-		// vendor did not preventDefault (service isolation works).
+		// Assert the vendor mock actually loaded — if the route ordering is
+		// wrong and the mock never runs, this fails loudly instead of
+		// silently testing nothing.
+		const vendorLoaded = await page.evaluate(
+			() => (window as unknown as { __clarityVendorLoaded?: number }).__clarityVendorLoaded
+		);
+		expect(vendorLoaded).toBe(1);
+
+		// Install a window-level click listener in the BUBBLE phase (runs
+		// AFTER the link's own onclick handler) that calls preventDefault().
+		// This avoids any real navigation — and thus any real network
+		// connection — while still exercising the onclick handler chain.
+		// We record whether the click was ALREADY cancelled by the link's
+		// handler: it must NOT be, proving the throwing vendor did not
+		// preventDefault (service isolation works). A capture-phase listener
+		// would run BEFORE the link handler and always see defaultPrevented
+		// === false, making the assertion meaningless.
 		await page.evaluate(() => {
 			(window as unknown as { __clickWasCancelled: boolean }).__clickWasCancelled = false;
-			document.addEventListener(
+			window.addEventListener(
 				'click',
 				(event) => {
 					const target = event.target as HTMLElement;
@@ -688,7 +706,7 @@ test.describe('analytics (enabled build — fixture project ID, fully offline mo
 						event.preventDefault();
 					}
 				},
-				true // capture phase
+				false // bubble phase: runs AFTER the link's own onclick handler
 			);
 		});
 
