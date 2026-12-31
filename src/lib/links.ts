@@ -22,6 +22,12 @@ export const released = true;
 export const links = {
 	/** GitHub organization that hosts the project repositories. */
 	org: ORG,
+	/** Official project profiles, verified against the connected Buffer channels. */
+	social: {
+		x: 'https://x.com/mistralreview',
+		linkedin: 'https://www.linkedin.com/company/mistral-review/',
+		bluesky: 'https://bsky.app/profile/mistral-review.bsky.social'
+	},
 	/** Review workflow source (organization repository). */
 	workflow: `${ORG}/workflow`,
 	/** Go CLI source (organization repository). */
