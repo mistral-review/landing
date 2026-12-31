@@ -35,6 +35,7 @@ pnpm dev # http://localhost:5173/landing/
 | `pnpm check`              | `svelte-kit sync` + `svelte-check` type checking        |
 | `pnpm format`             | Format all files with Prettier                          |
 | `pnpm format:check`       | Check formatting without writing                        |
+| `pnpm lint`               | Run ESLint; warnings fail the check                     |
 | `pnpm test`               | Playwright tests against the `/landing/` build          |
 | `pnpm test:root`          | Playwright tests against the root build (`BASE_PATH=/`) |
 | `pnpm test:install`       | Install the Chromium browser used by Playwright         |
