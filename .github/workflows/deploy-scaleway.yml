@@ -61,6 +61,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -76,6 +78,9 @@ jobs:
 
       - name: Check formatting
         run: pnpm format:check
+
+      - name: Lint
+        run: pnpm lint
 
       - name: Type-check
         run: pnpm check
@@ -140,6 +145,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: 'Preflight: require nonempty credentials and a valid application ID UUID'
         # The infra stack fails closed without a valid application_id
@@ -157,7 +164,7 @@ jobs:
               exit 1
             fi
           done
-          if ! echo "$TF_VAR_application_id" | grep -Eq '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'; then
+          if [[ ! "$TF_VAR_application_id" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
             echo "Deployment aborted: TF_VAR_application_id (repository variable SCW_APPLICATION_ID) is not a valid UUID."
             exit 1
           fi
@@ -171,9 +178,11 @@ jobs:
 
       - name: Initialize the partial S3 backend
         working-directory: infra
+        env:
+          SCW_STATE_BUCKET: ${{ vars.SCW_STATE_BUCKET }}
         run: |
           tofu init -input=false \
-            -backend-config="bucket=${{ vars.SCW_STATE_BUCKET }}" \
+            -backend-config="bucket=${SCW_STATE_BUCKET}" \
             -backend-config="region=fr-par"
 
       - name: Plan and apply the infrastructure
@@ -209,6 +218,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Download the immutable build artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -220,10 +231,12 @@ jobs:
         run: aws --version
 
       - name: Upload immutable assets first, then HTML
+        env:
+          SITE_BUCKET: ${{ needs.deploy-infra.outputs.site_bucket }}
         run: |
           node scripts/upload-site.mjs \
             --dir build \
-            --bucket "${{ needs.deploy-infra.outputs.site_bucket }}" \
+            --bucket "$SITE_BUCKET" \
             --endpoint-url https://s3.fr-par.scw.cloud \
             --region fr-par
 
@@ -237,11 +250,15 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Purge the pipeline cache and wait for completion
+        env:
+          PIPELINE_ID: ${{ needs.deploy-infra.outputs.pipeline_id }}
         run: |
           node scripts/invalidate-edge.mjs \
-            --pipeline-id "${{ needs.deploy-infra.outputs.pipeline_id }}" \
+            --pipeline-id "$PIPELINE_ID" \
             --all \
             --wait \
             --wait-interval-ms 5000 \
@@ -254,15 +271,19 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Verify the site serves the expected content
         # Bounded retries with exponential backoff (5s base, 30s cap, 12
         # attempts, ~5 minutes total): on the first deploy the apex DNS
         # record and the managed TLS certificate can take minutes to
         # propagate before HTTPS serves the site.
+        env:
+          SITE_URL: ${{ needs.deploy-infra.outputs.site_url }}
         run: |
           node scripts/smoke-test.mjs \
-            --url "${{ needs.deploy-infra.outputs.site_url }}" \
+            --url "$SITE_URL" \
             --expect-canonical "https://mistral-review.com/" \
             --retries 12 \
             --retry-delay-ms 5000 \

@@ -99,16 +99,16 @@ function walk(dir, base = dir) {
 	let names;
 	try {
 		names = readdirSync(dir).sort();
-	} catch (error) {
-		throw new Error(`cannot read directory ${dir}: ${error.message}`);
+	} catch (cause) {
+		throw new Error(`cannot read directory ${dir}: ${cause.message}`, { cause });
 	}
 	for (const name of names) {
 		const full = join(dir, name);
 		let stat;
 		try {
 			stat = statSync(full);
-		} catch (error) {
-			throw new Error(`cannot stat ${full}: ${error.message}`);
+		} catch (cause) {
+			throw new Error(`cannot stat ${full}: ${cause.message}`, { cause });
 		}
 		if (stat.isDirectory()) files.push(...walk(full, base));
 		else if (stat.isFile()) files.push(relative(base, full).split(sep).join('/'));

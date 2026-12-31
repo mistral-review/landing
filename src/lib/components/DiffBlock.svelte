@@ -38,7 +38,7 @@
 		<p>Suggested change</p>
 	{/if}
 	<ol class="diff__lines">
-		{#each lines as line}
+		{#each lines as line (line)}
 			<li
 				class={[
 					{
