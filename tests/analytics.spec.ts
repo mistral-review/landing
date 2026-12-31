@@ -2,8 +2,9 @@ import { expect, test, type Page } from '@playwright/test';
 import { resolveBasePath } from '../src/lib/site';
 
 // These tests run against a build made WITH a fixture Clarity project ID
-// (PUBLIC_CLARITY_PROJECT_ID=fixture-test-id-12345, see
-// playwright.analytics.config.ts). ALL Clarity/vendor endpoints are fully
+// and localhost in the allowed-host list (PUBLIC_CLARITY_ALLOWED_HOSTS=localhost,
+// see playwright.analytics.config.ts). The runtime loader inserts the vendor
+// tag because localhost is allowed. ALL Clarity/vendor endpoints are fully
 // contained offline through Playwright route interception: the glob
 // `**clarity.ms**` matches every Clarity host (www, c, and all letter
 // hosts a-z). No real Clarity endpoint is ever contacted.
@@ -13,8 +14,9 @@ import { resolveBasePath } from '../src/lib/site';
 // build (see issue #13 acceptance criteria).
 //
 // CONTAINMENT GUARANTEE: every test that loads the page routes ALL
-// clarity.ms requests. Tests assert that aborts actually happened — an
-// intercepted count of zero is a test failure, not a pass.
+// clarity.ms requests through a SINGLE route handler. Tests assert that
+// aborts actually happened — an intercepted count of zero is a test
+// failure, not a pass. No test falls through to a real network.
 
 const BASE = resolveBasePath(process.env.BASE_PATH);
 const LANDING = `${BASE}/`;
@@ -50,11 +52,14 @@ async function containAllClarityRequests(page: Page): Promise<() => string[]> {
  *
  * ALL clarity.ms requests go through a SINGLE route handler: the vendor
  * tag URL is fulfilled with the mock, everything else is aborted (full
- * containment). Returns handles to read the recorded calls and aborted URLs.
+ * containment). Returns handles to read the recorded calls, aborted URLs,
+ * and all vendor tag requests.
  */
-async function mockClarityWithRealQueue(
-	page: Page
-): Promise<{ getCalls: () => Promise<ClarityCall[]>; getAborted: () => string[] }> {
+async function mockClarityWithRealQueue(page: Page): Promise<{
+	getCalls: () => Promise<ClarityCall[]>;
+	getAborted: () => string[];
+	getVendorRequests: () => string[];
+}> {
 	// Record calls when the mock vendor replays the real queue.
 	await page.addInitScript(() => {
 		const calls: { method: string; args: unknown[] }[] = [];
@@ -62,12 +67,14 @@ async function mockClarityWithRealQueue(
 	});
 
 	const aborted: string[] = [];
+	const vendorRequests: string[] = [];
 
 	// SINGLE route for ALL clarity.ms requests. The glob `**clarity.ms**`
 	// (no slashes) matches www, c, and all letter hosts a-z.
 	await page.route('**clarity.ms**', (route) => {
 		const url = route.request().url();
 		if (url === `https://www.clarity.ms/tag/${FIXTURE_ID}`) {
+			vendorRequests.push(url);
 			// Serve the mock vendor script: reads the REAL queue stub created
 			// by clarity-consent.js and replays every queued call.
 			return route.fulfill({
@@ -103,29 +110,83 @@ async function mockClarityWithRealQueue(
 	return {
 		getCalls: () =>
 			page.evaluate(() => (window as unknown as { __clarityCalls: ClarityCall[] }).__clarityCalls),
-		getAborted: () => aborted
+		getAborted: () => aborted,
+		getVendorRequests: () => vendorRequests
 	};
 }
 
 test.describe('analytics (enabled build — fixture project ID, fully offline mocks)', () => {
-	test('loads the consent bootstrap and the vendor tag exactly once each', async ({ page }) => {
-		await mockClarityWithRealQueue(page);
+	test('loader inserts the vendor tag exactly once — counted by requests, not tags', async ({
+		page
+	}) => {
+		const { getVendorRequests } = await mockClarityWithRealQueue(page);
+
+		// Capture the RAW HTML response (before any JavaScript runs) to
+		// prove the vendor tag is NOT in the static HTML.
+		const rawResponse = await page.request.get(LANDING);
+		const rawHtml = await rawResponse.text();
+		expect(rawHtml).not.toContain('clarity.ms/tag/');
+
 		await page.goto(LANDING);
 		await page.waitForLoadState('networkidle');
 
-		// The consent bootstrap is same-origin, loaded once, before the tag.
+		// The loader script is same-origin, present once.
+		const loaderScripts = await page.locator('script[src$="clarity-loader.js"]').count();
+		expect(loaderScripts).toBe(1);
+
+		// The consent bootstrap is same-origin, present once.
 		const consentScripts = await page.locator('script[src$="clarity-consent.js"]').count();
 		expect(consentScripts).toBe(1);
 
-		// The vendor tag is loaded exactly once, asynchronously.
-		const tagScripts = await page
-			.locator(`script[src="https://www.clarity.ms/tag/${FIXTURE_ID}"]`)
-			.count();
-		expect(tagScripts).toBe(1);
-		const tagAsync = await page
-			.locator(`script[src="https://www.clarity.ms/tag/${FIXTURE_ID}"]`)
-			.getAttribute('async');
-		expect(tagAsync).not.toBeNull();
+		// The vendor tag IS in the live DOM — inserted at runtime by the
+		// loader (not present in the static HTML, proven above).
+		const vendorTagInDom = await page.locator('script[src*="clarity.ms/tag/"]').count();
+		expect(vendorTagInDom).toBe(1);
+
+		// Exactly ONE vendor request was made (the loader inserted the tag once).
+		const vendorReqs = getVendorRequests();
+		expect(vendorReqs).toHaveLength(1);
+		expect(vendorReqs[0]).toBe(`https://www.clarity.ms/tag/${FIXTURE_ID}`);
+
+		// The vendor loaded flag is exactly 1.
+		const vendorLoaded = await page.evaluate(
+			() => (window as unknown as { __clarityVendorLoaded?: number }).__clarityVendorLoaded
+		);
+		expect(vendorLoaded).toBe(1);
+
+		// The loader loaded flag is true.
+		const loaderLoaded = await page.evaluate(
+			() => (window as unknown as { __clarityLoaderLoaded?: boolean }).__clarityLoaderLoaded
+		);
+		expect(loaderLoaded).toBe(true);
+	});
+
+	test('exactly-once holds across repeated actions — still one vendor request', async ({
+		page,
+		context
+	}, testInfo) => {
+		const isWebKit = testInfo.project.name.includes('webkit');
+		if (!isWebKit) await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+		const { getVendorRequests } = await mockClarityWithRealQueue(page);
+		await page.goto(LANDING);
+		await page.waitForLoadState('networkidle');
+
+		// Perform multiple copy actions.
+		for (const name of ['setup terminal', 'setup web', 'first setup']) {
+			const group = page.getByRole('group', { name: `${name} command`, exact: true });
+			await group.getByRole('button', { name: `Copy ${name} command` }).click();
+			await expect(group.getByText('Copied to clipboard.')).toBeVisible();
+		}
+		await page.waitForLoadState('networkidle');
+
+		// Still exactly ONE vendor request despite multiple actions.
+		expect(getVendorRequests()).toHaveLength(1);
+
+		// Vendor loaded flag is still 1.
+		const vendorLoaded = await page.evaluate(
+			() => (window as unknown as { __clarityVendorLoaded?: number }).__clarityVendorLoaded
+		);
+		expect(vendorLoaded).toBe(1);
 	});
 
 	test('defaults ConsentV2 to denied for both categories via the real queue', async ({ page }) => {
@@ -205,6 +266,55 @@ test.describe('analytics (enabled build — fixture project ID, fully offline mo
 		}
 	});
 
+	test('copy resilience: throwing vendor still shows Copied to clipboard', async ({
+		page,
+		context
+	}, testInfo) => {
+		const isWebKit = testInfo.project.name.includes('webkit');
+		if (!isWebKit) await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+
+		// Mock vendor that THROWS on every clarity() call after load.
+		await page.addInitScript(() => {
+			(window as unknown as { __clarityCalls: unknown[] }).__clarityCalls = [];
+		});
+		await page.route('**clarity.ms**', (route) => {
+			const url = route.request().url();
+			if (url === `https://www.clarity.ms/tag/${FIXTURE_ID}`) {
+				return route.fulfill({
+					status: 200,
+					contentType: 'application/javascript',
+					body: `
+						(function () {
+							window.clarity = function () {
+								throw new Error('Vendor exploded');
+							};
+							window.__clarityVendorLoaded = 1;
+						})();
+					`
+				});
+			}
+			return route.abort();
+		});
+
+		await page.goto(LANDING);
+		await page.waitForLoadState('networkidle');
+
+		// Copy must still succeed and show the success message.
+		const group = page.getByRole('group', { name: 'setup terminal command', exact: true });
+		await group.getByRole('button', { name: 'Copy setup terminal command' }).click();
+
+		// The copy SUCCEEDED — status is "Copied to clipboard.", NOT
+		// "Clipboard unavailable". Analytics errors are isolated.
+		await expect(group.getByText('Copied to clipboard.')).toBeVisible();
+		await expect(group.getByText(/Clipboard unavailable/)).toHaveCount(0);
+
+		// Verify the clipboard actually received the command (Chromium only).
+		if (!isWebKit) {
+			const clipboardText = await page.evaluate(() => navigator.clipboard.readText());
+			expect(clipboardText).toBe('mistral-review setup --ui terminal');
+		}
+	});
+
 	test('preserves valid UTM parameters as categorical session tags', async ({ page }) => {
 		const { getCalls } = await mockClarityWithRealQueue(page);
 		await page.goto(
@@ -247,11 +357,135 @@ test.describe('analytics (enabled build — fixture project ID, fully offline mo
 		}
 	});
 
-	test('CSP allows documented Clarity letter hosts in connect-src', async ({ page }) => {
+	test('POSITIVE CSP: mocked letter-host collect succeeds through the mock', async ({ page }) => {
+		// Track securitypolicyviolation events.
+		await page.addInitScript(() => {
+			(window as unknown as { __cspViolations: string[] }).__cspViolations = [];
+			document.addEventListener('securitypolicyviolation', (e) => {
+				(window as unknown as { __cspViolations: string[] }).__cspViolations.push(
+					`${e.violatedDirective} ${e.blockedURI}`
+				);
+			});
+		});
+
+		// Mock the vendor tag (so the page loads cleanly) AND a letter-host
+		// collect endpoint. The collect mock records the request.
+		const collectRequests: string[] = [];
+		await page.route('**clarity.ms**', (route) => {
+			const url = route.request().url();
+			if (url === `https://www.clarity.ms/tag/${FIXTURE_ID}`) {
+				return route.fulfill({
+					status: 200,
+					contentType: 'application/javascript',
+					body: 'window.__clarityVendorLoaded = 1;'
+				});
+			}
+			if (url.includes('k.clarity.ms')) {
+				collectRequests.push(url);
+				return route.fulfill({ status: 200, body: 'ok' });
+			}
+			return route.abort();
+		});
+
+		await page.goto(LANDING);
+		await page.waitForLoadState('networkidle');
+
+		// Attempt a fetch to a letter-host collect endpoint. The CSP
+		// connect-src includes https://*.clarity.ms, so this must succeed
+		// (through our mock, not the real network).
+		const result = await page.evaluate(async () => {
+			try {
+				const resp = await fetch('https://k.clarity.ms/collect', {
+					method: 'POST',
+					body: 'test'
+				});
+				return { ok: resp.ok, status: resp.status };
+			} catch (e) {
+				return { ok: false, error: String(e) };
+			}
+		});
+
+		// The request reached our mock (proving CSP allowed it).
+		expect(collectRequests.length).toBeGreaterThanOrEqual(1);
+		expect(result.ok).toBe(true);
+
+		// No CSP violation was recorded for the letter host.
+		const cspViolations = await page.evaluate(
+			() => (window as unknown as { __cspViolations: string[] }).__cspViolations
+		);
+		const clarityViolations = cspViolations.filter((v) => v.includes('clarity.ms'));
+		expect(clarityViolations).toHaveLength(0);
+	});
+
+	test('NEGATIVE CSP: forbidden host is blocked before network — route never reached', async ({
+		page
+	}) => {
+		// Track securitypolicyviolation events.
+		await page.addInitScript(() => {
+			(window as unknown as { __cspViolations: string[] }).__cspViolations = [];
+			document.addEventListener('securitypolicyviolation', (e) => {
+				(window as unknown as { __cspViolations: string[] }).__cspViolations.push(
+					`${e.violatedDirective} ${e.blockedURI}`
+				);
+			});
+		});
+
+		// Mock the vendor tag so the page loads cleanly.
+		await page.route('**clarity.ms**', (route) => {
+			const url = route.request().url();
+			if (url === `https://www.clarity.ms/tag/${FIXTURE_ID}`) {
+				return route.fulfill({
+					status: 200,
+					contentType: 'application/javascript',
+					body: 'window.__clarityVendorLoaded = 1;'
+				});
+			}
+			return route.abort();
+		});
+
+		// Route the FORBIDDEN host. If CSP works, this route is NEVER
+		// triggered — the browser blocks the request before the network
+		// layer. If the route IS triggered, CSP failed and the request
+		// would have fallen through to a real network without this route.
+		const forbiddenRequests: string[] = [];
+		await page.route('**evil.example.com**', (route) => {
+			forbiddenRequests.push(route.request().url());
+			return route.abort();
+		});
+
+		await page.goto(LANDING);
+		await page.waitForLoadState('networkidle');
+
+		// Attempt a fetch to the forbidden host.
+		const result = await page.evaluate(async () => {
+			try {
+				await fetch('https://evil.example.com/collect', { method: 'POST' });
+				return 'allowed';
+			} catch {
+				return 'blocked';
+			}
+		});
+
+		// The fetch was blocked by CSP.
+		expect(result).toBe('blocked');
+
+		// CRITICAL: the forbidden route was NEVER reached. This proves CSP
+		// blocked the request at the browser level, before any network
+		// activity. If this route had been triggered, the request would
+		// have fallen through to a real network without the route.
+		expect(forbiddenRequests).toHaveLength(0);
+
+		// A securitypolicyviolation event was recorded.
+		const cspViolations = await page.evaluate(
+			() => (window as unknown as { __cspViolations: string[] }).__cspViolations
+		);
+		expect(cspViolations.length).toBeGreaterThanOrEqual(1);
+		expect(cspViolations.some((v) => v.includes('evil.example.com'))).toBe(true);
+	});
+
+	test('CSP string: script-src exact, connect-src wildcard, no unsafe-eval', async ({ page }) => {
 		await mockClarityWithRealQueue(page);
 		await page.goto(LANDING);
-
-		// Read the actual CSP from the page.
 		const csp = await page
 			.locator('meta[http-equiv="content-security-policy" i]')
 			.getAttribute('content');
@@ -272,36 +506,6 @@ test.describe('analytics (enabled build — fixture project ID, fully offline mo
 		expect(csp).toContain("frame-src 'none'");
 		expect(csp).toContain("base-uri 'none'");
 		expect(csp).toContain("form-action 'none'");
-
-		// Browser-level negative test: a fetch to a non-Clarity host must
-		// be blocked by connect-src 'self' + Clarity origins only.
-		const blockedResult = await page.evaluate(async () => {
-			try {
-				await fetch('https://evil.example.com/collect', { method: 'POST' });
-				return 'allowed';
-			} catch {
-				return 'blocked';
-			}
-		});
-		expect(blockedResult).toBe('blocked');
-	});
-
-	test('hostname guard: allowed hosts are injected at build time', async ({ page }) => {
-		await mockClarityWithRealQueue(page);
-		await page.goto(LANDING);
-		// The test build sets PUBLIC_CLARITY_ALLOWED_HOSTS=localhost, so
-		// localhost is in the allowed list. Verify the injection worked by
-		// checking that events DO fire (the guard allows this host).
-		// A production build would only allow mistral-review.com and
-		// mistral-review.github.io — localhost would be blocked there.
-		const allowedHosts = await page.evaluate(() => {
-			// Read the injected global directly.
-			return (window as unknown as { __CLARITY_ALLOWED_HOSTS__?: string[] })
-				.__CLARITY_ALLOWED_HOSTS__;
-		});
-		// The define injects the value at build time; it may not be on window.
-		// Instead, verify behavior: events fire on this (allowed) host.
-		expect(allowedHosts === undefined || Array.isArray(allowedHosts)).toBe(true);
 	});
 
 	test('FULL CONTAINMENT: every clarity.ms request is aborted, none fall through', async ({

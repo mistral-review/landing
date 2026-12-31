@@ -57,9 +57,9 @@ jobs:
     name: Build, verify and package the root site
     needs: validate
     runs-on: ubuntu-latest
-    # No secrets in this job: the build is reproducible from the commit alone.
-    # PUBLIC_CLARITY_PROJECT_ID is a public repository variable (not a
-    # secret): it is forced EMPTY for all test builds so disabled-mode
+    # No secrets in this job. The build depends on the public repository
+    # variable PUBLIC_CLARITY_PROJECT_ID (optional: unset = disabled-mode
+    # build). It is forced EMPTY for all test builds so disabled-mode
     # tests pass, then set from vars.PUBLIC_CLARITY_PROJECT_ID for the
     # FINAL enabled build that is uploaded — after all tests have run.
     steps:
@@ -108,11 +108,14 @@ jobs:
       - name: Run the analytics tests against the production root build (fixture ID, offline mocks)
         run: BASE_PATH=/ pnpm test:analytics
 
+      - name: Run the hostname-guard tests against the Pages build (default hosts, localhost blocked)
+        run: pnpm test:analytics-guard
+
+      - name: Run the hostname-guard tests against the production root build (default hosts, localhost blocked)
+        run: BASE_PATH=/ pnpm test:analytics-guard
+
       - name: Validate workflow files (offline)
         run: node scripts/validate-workflows.mjs
-
-      - name: Simulate the S3 upload (offline dry run)
-        run: node scripts/upload-site.mjs --dir build --bucket offline-validation.invalid --dry-run
 
       - name: Build the final production root site (analytics enabled from repository variable)
         # This is the build that gets uploaded. It runs AFTER all tests so
@@ -122,6 +125,11 @@ jobs:
         run: BASE_PATH=/ pnpm build
         env:
           PUBLIC_CLARITY_PROJECT_ID: ${{ vars.PUBLIC_CLARITY_PROJECT_ID }}
+
+      - name: Simulate the S3 upload of the final artifact (offline dry run)
+        # Runs AFTER the final build so it checks the actual artifact that
+        # will be uploaded, not a leftover test build.
+        run: node scripts/upload-site.mjs --dir build --bucket offline-validation.invalid --dry-run
 
       - name: Upload the immutable build artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -313,21 +313,34 @@ token**, which must never appear in this repository or in CI logs.
 When the variable is missing or empty, analytics is **disabled cleanly**: no
 script is loaded, no third-party request is made, the CSP is not widened, and
 the footer keeps its "collects nothing" claim. The ID is injected only for
-build commands — `pnpm dev` and `pnpm preview` never send traffic to the
-production project.
+build commands — `pnpm dev` never injects it. For `pnpm preview` of an
+enabled build, the runtime loader's hostname guard prevents the vendor tag
+from loading on any non-allowed host (localhost included).
 
 ### How it works
 
 - `vite.config.ts` reads `PUBLIC_CLARITY_PROJECT_ID` and injects it as
   `__CLARITY_PROJECT_ID__` (read through `src/lib/analytics.ts`). It also
-  widens the hash-based CSP **only** for the documented Clarity origins:
-  `script-src` adds `https://www.clarity.ms`; `connect-src` and `img-src` add
-  `https://www.clarity.ms` and `https://c.clarity.ms`. No wildcard, no
-  `unsafe-eval`, no unrelated directive is weakened.
-- `src/routes/+layout.svelte` emits two script tags only when analytics is
-  enabled: the same-origin `static/clarity-consent.js` (classic script,
-  executes first) and the asynchronous Clarity tag from
-  `https://www.clarity.ms/tag/<id>` (loaded exactly once).
+  injects `__CLARITY_ALLOWED_HOSTS__` from `PUBLIC_CLARITY_ALLOWED_HOSTS`
+  (defaults to the two production domains). It widens the hash-based CSP
+  **only** for the documented Clarity origins: `script-src` adds the exact
+  `https://www.clarity.ms` (no wildcard); `connect-src` and `img-src` add
+  `https://www.clarity.ms` and `https://*.clarity.ms` (Microsoft-documented
+  wildcard covering the load-balanced letter hosts a–z). No `unsafe-eval`,
+  no unrelated directive is weakened. `c.bing.com` is omitted because ad
+  storage is denied.
+- `src/routes/+layout.svelte` emits two same-origin classic script tags only
+  when analytics is enabled: `static/clarity-consent.js` (queue stub +
+  ConsentV2 default-denied) and `static/clarity-loader.js` (runtime loader).
+  The vendor tag URL **never appears in the static HTML**.
+- `static/clarity-loader.js` is the **runtime loader** and the integration
+  point for a future consent choice. It reads the project ID and allowed
+  hosts from `data-` attributes, checks `location.hostname` **before**
+  inserting the vendor tag, and exits silently on disallowed hosts
+  (localhost, preview): zero vendor requests, zero console errors. On
+  allowed hosts it inserts the async vendor tag exactly once
+  (`window.__clarityLoaderLoaded` guard). This prevents `pnpm preview` of
+  an enabled build from loading the production tag on localhost.
 - `static/clarity-consent.js` sets up the Clarity queue and calls
   `clarity('consentv2', { ad_Storage: 'denied', analytics_Storage: 'denied' })`
   — **consent defaults to denied** for both categories, per
@@ -337,24 +350,40 @@ production project.
   user choice.
 - `src/lib/services/clarity.service.ts` centralizes every semantic event with
   typed helpers (analogous to the Boldify `clarity.service.ts` pattern).
-  Events fire for: install-command copy (label: `platform`), AI setup-prompt
-  copy, setup/lifecycle command copy (label: `command`), setup-guide link
-  clicks, source-link clicks (label: `cta_location`), release/download link
-  clicks (label: `release_target`) and documentation link clicks (label:
-  `doc`). **Only safe categorical labels are sent** — never command contents,
-  key values, URLs with secrets, typed input or personal data. A copied
-  command or clicked download is tracked as a copy/click, not as an
-  installation.
+  A runtime hostname guard (`clarityAllowedHosts`) blocks all events and
+  tags on non-allowed hosts. Events fire for: install-command copy (label:
+  `platform`), AI setup-prompt copy, setup/lifecycle command copy (label:
+  `command`), setup-guide link clicks, source-link clicks (label:
+  `cta_location`), release/download link clicks (label: `release_target`)
+  and documentation link clicks (label: `doc`). **Only safe categorical
+  labels are sent** — never command contents, key values, URLs with secrets,
+  typed input or personal data. A copied command or clicked download is
+  tracked as a copy/click, not as an installation. Analytics errors are
+  isolated from copy feedback.
 - UTM parameters (`utm_source`, `utm_medium`, `utm_campaign`, `utm_content`)
   are preserved as Clarity session tags on page load, so social posts can be
-  correlated with aggregated visits. No other query parameter is read.
+  correlated with aggregated visits. Values must match `^[a-z0-9_-]{1,64}$`
+  (categorical slug); anything else (emails, URLs, free text) is silently
+  dropped. No other query parameter is read.
+
+### Deployment configuration
+
+The deploy workflows read the public repository variable
+`PUBLIC_CLARITY_PROJECT_ID` (Settings → Variables → Actions). It is **not a
+secret**. Test builds force it empty (disabled mode); the final uploaded
+build uses the variable value. When unset, production builds are
+disabled-mode. `PUBLIC_CLARITY_ALLOWED_HOSTS` defaults to
+`mistral-review.com,mistral-review.github.io` and is only overridden for
+test builds (to include `localhost`).
 
 ### Project settings (Clarity dashboard)
 
 When enabling Clarity in production, configure the project to:
 
-- **Mask all text and images by default** in session recordings; exclude
-  sensitive fields explicitly.
+- **Masking mode**: Clarity offers **Balanced** (default) and **Strict**
+  masking. Strict masks all text and images in session recordings; Balanced
+  masks only sensitive fields (passwords, credit cards, etc.). Choose
+  deliberately — Strict is the privacy-conservative default for this site.
 - Keep **consent mode** enabled with default-denied for EEA/UK/Switzerland
   visitors.
 - Never record or export actual pull request content, credentials or personal
@@ -363,15 +392,28 @@ When enabling Clarity in production, configure the project to:
 ### Tests
 
 - `pnpm test` and `pnpm test:root` run against a build **without** the project
-  ID: they verify that no Clarity script is emitted, the CSP stays strict, no
-  third-party request is made, and the footer claims the page collects nothing.
+  ID (forced empty in `playwright.config.ts`): they verify that no Clarity
+  script is emitted, the CSP stays strict, no third-party request is made,
+  and the footer claims the page collects nothing.
 - `pnpm test:analytics` (config: `playwright.analytics.config.ts`) builds with
   a **fixture** project ID (`fixture-test-id-12345`, never the production ID)
-  and mocks the vendor script through Playwright route interception: it
-  verifies exactly one async loader, consent default-denied, events firing
-  once with categorical labels only, UTM preservation, the widened CSP, and
-  that the page stays usable when the vendor script is blocked. No real
-  Clarity endpoint is contacted.
+  and `localhost` in the allowed-host list. The runtime loader inserts the
+  vendor tag; all Clarity endpoints are fully contained offline through
+  Playwright route interception (glob `**clarity.ms**`). Tests verify:
+  exactly one vendor request (counted, not just script tags), consent
+  default-denied via the real queue stub, events firing once with
+  categorical labels only, UTM validation (positive + negative), POSITIVE
+  CSP (mocked `k.clarity.ms/collect` succeeds), NEGATIVE CSP (forbidden host
+  blocked before network — route never reached), copy resilience (throwing
+  vendor still shows "Copied"), and full containment (abort count >= 1).
+  Runs on Chromium + WebKit, both targets. No real Clarity endpoint is
+  contacted.
+- `pnpm test:analytics-guard` (config: `playwright.analytics-guard.config.ts`)
+  builds with the fixture ID but **default** allowed hosts (production only).
+  Served on localhost, the runtime loader must refuse to insert the vendor
+  tag: zero vendor requests, zero vendor loaded flag, zero events/UTM, no
+  console errors. This is the blocker regression test. Runs on Chromium +
+  WebKit, both targets.
 
 The **real** Clarity project is validated only after the maintainer deploys an
 authorized build with the production project ID.

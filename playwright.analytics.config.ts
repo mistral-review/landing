@@ -18,6 +18,7 @@ const FIXTURE_CLARITY_ID = 'fixture-test-id-12345';
 export default defineConfig({
 	testDir: './tests',
 	testMatch: 'analytics.spec.ts',
+	testIgnore: 'analytics-guard.spec.ts',
 	fullyParallel: true,
 	forbidOnly: !!process.env.CI,
 	retries: process.env.CI ? 2 : 0,

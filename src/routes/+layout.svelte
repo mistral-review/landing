@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import logo from '#lib/assets/art/logo.svg';
-	import { analyticsEnabled, clarityProjectId } from '#lib/analytics.ts';
+	import { analyticsEnabled, clarityAllowedHosts, clarityProjectId } from '#lib/analytics.ts';
 	import IconSprite from '#lib/components/IconSprite.svelte';
 	import { links } from '#lib/links.ts';
 	import { preserveUtmParameters } from '#lib/services/clarity.service.ts';
@@ -88,16 +88,22 @@
 	{@html `<script type="application/ld+json">${structuredData}</script>`}
 	{#if analyticsEnabled && clarityProjectId}
 		<!-- Microsoft Clarity, opt-in at build time (PUBLIC_CLARITY_PROJECT_ID).
-		     The consent bootstrap is a same-origin classic script: it executes
-		     during parsing and sets the ConsentV2 default to denied for both
-		     categories BEFORE the asynchronous vendor tag runs. The tag itself
-		     is loaded exactly once, asynchronously, from the documented Clarity
-		     origin allowed by the prerendered CSP (see vite.config.ts). When
-		     analytics is disabled (no project ID) neither script is emitted. -->
+		     Two same-origin classic scripts, in document order:
+		     1. clarity-consent.js — sets up the window.clarity queue stub and
+		        the ConsentV2 default-denied call. Runs on every host; it makes
+		        no network request.
+		     2. clarity-loader.js — the RUNTIME loader. It checks
+		        location.hostname against the allowed-host list BEFORE
+		        inserting the vendor tag. On a disallowed host (localhost,
+		        preview) it exits silently: zero vendor requests. The vendor
+		        tag URL never appears in the static HTML.
+		     The loader is the integration point for a future consent choice
+		     (maintainer decision pending, issue #13). When analytics is
+		     disabled (no project ID) neither script is emitted. -->
 		<!-- eslint-disable-next-line svelte/no-at-html-tags -- Static same-origin script tag; basePath is build-time injected. -->
 		{@html `<script src="${basePath}/clarity-consent.js"></script>`}
-		<!-- eslint-disable-next-line svelte/no-at-html-tags -- Clarity tag URL built from the build-time public project ID. -->
-		{@html `<script async src="https://www.clarity.ms/tag/${clarityProjectId}"></script>`}
+		<!-- eslint-disable-next-line svelte/no-at-html-tags -- Same-origin loader; project ID and allowed hosts are build-time public values, HTML-escaped. -->
+		{@html `<script src="${basePath}/clarity-loader.js" data-project-id="${clarityProjectId}" data-allowed-hosts="${clarityAllowedHosts.join(',')}"></script>`}
 	{/if}
 </svelte:head>
 
