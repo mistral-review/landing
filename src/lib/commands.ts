@@ -12,11 +12,19 @@
  * every external URL stays centralized in one file.
  *
  * Other facts verified against the CLI source (../cli, read-only):
- * - `update` fails without `--release-version X.Y.Z` (internal/cli/cli.go).
+ * - `update` without a pin discovers the newest compatible stable worker;
+ *   an explicit `--release-version X.Y.Z` pin remains available
+ *   (internal/cli/cli.go, internal/release/discovery.go).
+ * - `self-update` replaces only the local CLI binary, credential-free,
+ *   from the official CLI releases; no worker state is read or changed
+ *   (internal/selfupdate/selfupdate.go).
  * - `uninstall` removes local files only; remote resources (App, worker,
  *   secrets) are deleted manually from the inventory it prints
  *   (internal/uninstall/uninstall.go).
- * - `doctor` is read-only and never prints a secret (internal/doctor/doctor.go).
+ * - `doctor` is read-only, never prints a secret and never prompts for a
+ *   key: when MISTRAL_API_KEY is set in the environment, it uses it for
+ *   read-only checks of the remote deployment, trigger events and
+ *   workspace identity (internal/doctor/doctor.go).
  */
 
 import { links } from './links.ts';
@@ -46,9 +54,10 @@ export const cli = {
 		 */
 		setup: 'mistral-review setup',
 		/**
-		 * Setup with terminal prompts: the conversation stays in the terminal.
-		 * The browser still opens for the GitHub App registration and the
-		 * Mistral Studio secrets steps — only those need it.
+		 * Setup with terminal prompts: the conversation stays in the terminal,
+		 * including the secrets confirmations. The browser still opens for the
+		 * GitHub App registration and installation steps — only those need it
+		 * (internal/provision/provision.go, internal/terminalui/terminalui.go).
 		 */
 		setupUiTerminal: 'mistral-review setup --ui terminal',
 		/**
@@ -58,10 +67,24 @@ export const cli = {
 		setupUiWeb: 'mistral-review setup --ui web',
 		/**
 		 * Update the worker while keeping target, configuration and secrets.
-		 * The target release version is required by the CLI.
+		 * Without a pin, discovers the newest compatible stable worker release
+		 * and asks for explicit confirmation of the billed redeployment only
+		 * when a newer release exists; the worker releases independently from
+		 * the CLI (internal/cli/workerupdate.go).
 		 */
-		update: 'mistral-review update --release-version X.Y.Z',
-		/** Diagnose rights, worker, bindings, webhook and trigger. Read-only. */
+		update: 'mistral-review update',
+		/**
+		 * Update the local CLI binary itself, from the official CLI releases.
+		 * Credential-free and local only: no Mistral sign-in, no worker state
+		 * read or changed.
+		 */
+		selfUpdate: 'mistral-review self-update',
+		/**
+		 * Diagnose rights, worker, bindings, webhook and trigger. Read-only:
+		 * never prompts for a key; when one is set in the environment, uses
+		 * it for read-only checks of the remote deployment, trigger events
+		 * and workspace identity.
+		 */
 		doctor: 'mistral-review doctor',
 		/**
 		 * List created resources, ask for confirmation, then remove the local

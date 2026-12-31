@@ -120,17 +120,26 @@ test.describe('landing page', () => {
 		expect(reduced!.cardZ).toBeGreaterThan(reduced!.sockZ);
 	});
 
-	test('lists the setup, update, doctor and uninstall commands', async ({ page }) => {
+	test('lists the setup, self-update, update, doctor and uninstall commands', async ({ page }) => {
 		await page.goto(LANDING);
-		for (const name of ['update', 'doctor', 'uninstall'] as const) {
+		for (const [name, key] of [
+			['self-update', 'selfUpdate'],
+			['update', 'update'],
+			['doctor', 'doctor'],
+			['uninstall', 'uninstall']
+		] as const) {
 			const group = page.getByRole('group', { name: `${name} command`, exact: true });
 			await expect(group).toBeVisible();
-			await expect(group.locator('code')).toHaveText(cli.commands[name]);
+			await expect(group.locator('code')).toHaveText(cli.commands[key]);
 		}
-		// The CLI requires the target release version for update (verified in ../cli).
+		// Without a pin, update discovers the newest compatible stable worker.
 		await expect(
 			page.getByRole('group', { name: 'update command', exact: true }).locator('code')
-		).toHaveText('mistral-review update --release-version X.Y.Z');
+		).toHaveText('mistral-review update');
+		// self-update replaces only the local CLI binary, credential-free.
+		await expect(
+			page.getByRole('group', { name: 'self-update command', exact: true }).locator('code')
+		).toHaveText('mistral-review self-update');
 		// Both explicit setup modes are presented with their centralized commands.
 		await expect(
 			page.getByRole('group', { name: 'setup terminal command', exact: true }).locator('code')
@@ -138,10 +147,10 @@ test.describe('landing page', () => {
 		await expect(
 			page.getByRole('group', { name: 'setup web command', exact: true }).locator('code')
 		).toHaveText(cli.commands.setupUiWeb);
-		// The first setup step uses the terminal mode recommended on v0.1.0.
+		// The first setup step uses the default setup command (web wizard).
 		await expect(
 			page.getByRole('group', { name: 'first setup command', exact: true }).locator('code')
-		).toHaveText(cli.commands.setupUiTerminal);
+		).toHaveText(cli.commands.setup);
 	});
 
 	test('shows the install command of each system and its distribution channel', async ({
@@ -260,10 +269,6 @@ test.describe('landing page', () => {
 		await expect(terminal.locator('code')).toHaveText(cli.commands.setupUiTerminal);
 		// The bare `mistral-review setup` shortcut is mentioned as defaulting to web.
 		await expect(page.getByText(/shortcut that defaults to the web wizard/i)).toBeVisible();
-		// On v0.1.0 the terminal mode is recommended: the web wizard has a
-		// known form-submission issue (cli#6).
-		await expect(page.getByText(/prefer the terminal mode/i)).toBeVisible();
-		await expect(page.getByText(/forbidden: invalid origin or token/i)).toBeVisible();
 		// The terminal mode still opens the browser for the GitHub callback:
 		// the explanation says so explicitly.
 		await expect(
@@ -273,6 +278,62 @@ test.describe('landing page', () => {
 		// Both mode panels share the row equally on wide screens.
 		const panels = page.locator('.modes__panel');
 		await expect(panels).toHaveCount(2);
+	});
+
+	test('presents automatic secrets provisioning and the CLI/worker update distinction', async ({
+		page
+	}) => {
+		await page.goto(LANDING);
+		// Secrets are provisioned automatically into the Mistral workspace,
+		// not pasted by hand into the Studio Secrets Manager.
+		// String matching with exact:false normalizes whitespace, unlike a regex.
+		await expect(
+			page.getByText('provisions the secrets automatically', { exact: false })
+		).toBeVisible();
+		// The CLI confirms the explicit list of exact names as a group, then
+		// confirms the binding separately — never a prompt before each write.
+		await expect(page.getByText('confirm the list as a group', { exact: false })).toBeVisible();
+		await expect(page.getByText('confirms the binding separately', { exact: false })).toBeVisible();
+		await expect(page.getByText(/before each write/i)).toHaveCount(0);
+		// Storage is described in the Mistral workspace, never as local.
+		await expect(
+			page.getByText('automatically in your Mistral workspace', { exact: false })
+		).toBeVisible();
+		await expect(page.getByText(/stored (locally|on your computer)/i)).toHaveCount(0);
+		// Safe exception: only the binding portion falls back to a manual
+		// Studio checklist when it cannot be read back safely.
+		await expect(
+			page.getByText('falls back to a manual Studio checklist', { exact: false })
+		).toBeVisible();
+		await expect(page.getByText(/stored by hand/i)).toHaveCount(0);
+		// The runtime secrets are described as provisioned by setup, not
+		// stored by hand.
+		await expect(
+			page.getByText('provisioned by setup in the Mistral', { exact: false })
+		).toBeVisible();
+		// CLI self-update and worker update are presented as separate
+		// operations: self-update is credential-free and local only.
+		await expect(page.getByText('Updates the CLI binary itself', { exact: false })).toBeVisible();
+		await expect(page.getByText('Credential-free and local', { exact: false })).toBeVisible();
+		// The worker releases independently from the CLI, with no hardcoded
+		// version claim.
+		await expect(page.getByText('independently from the CLI', { exact: false })).toBeVisible();
+		await expect(page.getByText(/still at \d+\.\d+\.\d+/i)).toHaveCount(0);
+		// The worker update discovers the newest compatible stable release and
+		// asks for explicit confirmation of the billed redeployment only when
+		// a newer release exists; discovery alone never deploys.
+		await expect(
+			page.getByText('Discovers the newest compatible stable worker release', { exact: false })
+		).toBeVisible();
+		await expect(page.getByText('only when a newer one exists', { exact: false })).toBeVisible();
+		await expect(
+			page.getByText(/explicit confirmation before a redeployment billed/i)
+		).toBeVisible();
+		await expect(page.getByText(/discovery alone never deploys/i)).toBeVisible();
+		// No stale web-bug warning remains.
+		await expect(page.getByText(/prefer the terminal mode/i)).toHaveCount(0);
+		await expect(page.getByText(/forbidden: invalid origin or token/i)).toHaveCount(0);
+		await expect(page.getByText(/recommended on v0\.1\.0/i)).toHaveCount(0);
 	});
 
 	test('explains the two Mistral sign-ins and never solicits a key', async ({ page }) => {
@@ -288,6 +349,12 @@ test.describe('landing page', () => {
 		// Runtime credentials are explained separately: the worker uses the
 		// GitHub App secrets in the Studio Secrets Manager, not the key.
 		await expect(page.getByText(/At runtime, neither is used/i)).toBeVisible();
+		// Doctor never prompts for a key; when one is set, it uses it for
+		// read-only checks of the remote deployment, events and identity.
+		await expect(page.getByText(/doctor never prompts for a key/i)).toBeVisible();
+		await expect(page.getByText(/read-only checks of the remote deployment/i)).toBeVisible();
+		// The inaccurate "only reports whether one is set" claim is gone.
+		await expect(page.getByText(/only reports whether/i)).toHaveCount(0);
 		// A verified link to create the key in the Mistral Console.
 		await expect(
 			page.getByRole('link', { name: 'Mistral Console', exact: true }).first()
@@ -298,17 +365,18 @@ test.describe('landing page', () => {
 		await expect(page.locator('textarea[name*="key" i]')).toHaveCount(0);
 		await expect(page.locator('form')).toHaveCount(0);
 		// The "never paste a key" warning is visible, with safe handling
-		// guidance: hidden input to keep the key out of shell history, and
-		// session cleanup commands that do not contain the key value.
+		// guidance: hidden input to keep the key out of shell history, the
+		// setup hidden prompt as an alternative, and session cleanup commands
+		// that do not contain the key value.
 		await expect(page.getByText(/Never paste a key into this site/i)).toBeVisible();
 		await expect(page.getByText(/hidden input so the key value is not saved/i)).toBeVisible();
+		await expect(page.getByText(/setup hidden prompt/i)).toBeVisible();
 		await expect(page.getByText(/unset MISTRAL_API_KEY/i)).toBeVisible();
 		// No raw-key command lines: no export with a key literal placeholder.
 		await expect(page.getByText(/export MISTRAL_API_KEY=/i)).toHaveCount(0);
 		await expect(page.getByText(/\$env:MISTRAL_API_KEY=/i)).toHaveCount(0);
-		// No unverified claims: no hidden prompt promise, no safe-resume
-		// guarantee, no verified revocation promise.
-		await expect(page.getByText(/hidden prompt/i)).toHaveCount(0);
+		// No unverified claims: no safe-resume guarantee, no verified
+		// revocation promise.
 		await expect(page.getByText(/resume safely/i)).toHaveCount(0);
 		await expect(page.getByText(/revoke it once setup is done/i)).toHaveCount(0);
 	});
