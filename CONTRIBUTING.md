@@ -43,9 +43,11 @@ such as `feat`, `fix`, `refactor`, `docs`, `test`, or `chore`.
 
 ## Secrets and credentials
 
-The site is static and collects nothing: do not add trackers, cookies,
-API keys, or secrets of any kind. Every external URL lives in
-`src/lib/links.ts`; keep it that way.
+The site is static and collects nothing **by default**: do not add trackers,
+cookies, API keys, or secrets of any kind. Every external URL lives in
+`src/lib/links.ts`; keep it that way. When the maintainer enables the
+optional Microsoft Clarity analytics at build time, the enabled behavior is
+documented in the README "Analytics" section.
 
 ## Fonts and third-party assets
 

@@ -21,6 +21,28 @@ manual fallback) and the production root site `https://mistral-review.com/`
   projects) against the `/landing/` build. Run `pnpm test:install` once to
   install Chromium.
 - `pnpm test:root`: the same tests against the root build (`BASE_PATH=/`).
+- `pnpm test:analytics`: analytics tests (`tests/analytics.spec.ts`, config
+  `playwright.analytics.config.ts`) against a build with a **fixture** Clarity
+  project ID, localhost in the allowed-host list, and fully offline mocked
+  vendor — no real Clarity endpoint contacted.
+- `pnpm test:analytics-guard`: hostname-guard tests
+  (`tests/analytics-guard.spec.ts`, config
+  `playwright.analytics-guard.config.ts`) against a build with a **fixture**
+  Clarity project ID but **default** allowed hosts (production only). Served
+  on localhost, asserts the runtime loader inserts zero vendor tags, zero
+  vendor requests, zero events — the blocker regression test.
+
+Both analytics configs are fail-closed contained by construction: they start
+`scripts/deny-all-proxy.mjs` themselves (webServer, `reuseExistingServer:
+false`, port 8877) and always set `use.proxy` — no environment switch.
+`scripts/containment-global-setup.ts` verifies proxy identity before any
+browser launches; `scripts/containment-global-teardown.ts` fails the run on
+any denied external request recorded in the per-run log (`proxy-logs/`,
+gitignored), on a missing/unreadable log, or when no log was recorded —
+even in otherwise passing suites, without masking test failures. See the
+README "Analytics → Tests" section and
+`scripts/verify-containment-browser.mjs` (standalone real-browser proof).
+
 - `pnpm validate:workflows`: offline lint of `.github/workflows/` (pinned
   SHAs, permissions, deploy gates, secret scoping, required check name).
 
@@ -35,6 +57,8 @@ When verifying changes, run both test targets: `pnpm test` and
   (CLI commands shown on the site), `site.ts` (build targets, base-path
   resolution, absolute-URL helpers — pure, Node-safe), `target.ts` (base path
   of the current build, injected by Vite `define`; app code only),
+  `analytics.ts` (Clarity project ID injected by Vite `define`; pure,
+  Node-safe), `services/clarity.service.ts` (typed analytics event helpers),
   `components/`, `assets/` (art and fonts).
 - `src/app.css`: global styles and the `@font-face` declarations.
 - `static/`: files copied verbatim into the build, including
@@ -72,8 +96,19 @@ When verifying changes, run both test targets: `pnpm test` and
   components. Every absolute URL the site emits (canonical, Open Graph,
   robots.txt, sitemap.xml) comes from the helpers in `src/lib/site.ts`:
   each build target canonicalizes to itself.
-- The site is static and collects nothing: do not add trackers, cookies,
-  API keys, or secrets of any kind.
+- The site is static and collects nothing **by default**: do not add
+  trackers, cookies, API keys, or secrets of any kind. **Exception
+  (issue #13, v0.3.0):** Microsoft Clarity landing-page analytics
+  is supported behind the `PUBLIC_CLARITY_PROJECT_ID` build-time variable
+  — disabled by default, enabled only by the maintainer at build time,
+  cookieless denied mode (ConsentV2: analytics and
+  advertising cookies denied by default on every visit), strict CSP,
+  categorical event labels only, runtime hostname-gated loader. See the
+  README "Analytics" section and `src/lib/analytics.ts` /
+  `src/lib/services/clarity.service.ts`. This exception is
+  maintainer-authorized for v0.3.0; the default remains no-collection.
+  The Clarity project ID is public; the Data Export API token is private
+  and must never appear in this repository.
 - Workflows: pin every action to a full 40-character commit SHA, keep
   top-level permissions read-only, and never reference the `secrets`
   context in build/validate jobs — secrets are scoped to the `production`

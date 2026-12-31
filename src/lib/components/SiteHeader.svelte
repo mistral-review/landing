@@ -1,6 +1,7 @@
 <script lang="ts">
 	import logo from '#lib/assets/art/logo.svg';
 	import { links } from '#lib/links.ts';
+	import { trackSourceLinkClick } from '#lib/services/clarity.service.ts';
 
 	let open = $state(false);
 	let menuButton = $state<HTMLButtonElement | null>(null);
@@ -41,7 +42,14 @@
 				<li><a href="#cost" onclick={() => (open = false)}>Cost</a></li>
 				<li><a href="#faq" onclick={() => (open = false)}>FAQ</a></li>
 				<li>
-					<a class="site-nav__source" href={links.org} onclick={() => (open = false)}>
+					<a
+						class="site-nav__source"
+						href={links.org}
+						onclick={() => {
+							open = false;
+							trackSourceLinkClick('header');
+						}}
+					>
 						Source code<svg class="icon" aria-hidden="true"><use href="#external"></use></svg>
 					</a>
 				</li>

@@ -12,6 +12,7 @@ node_modules
 # Test outputs
 /test-results
 /playwright-report
+/proxy-logs
 
 # OS
 .DS_Store

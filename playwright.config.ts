@@ -11,6 +11,10 @@ const base = resolveBasePath(process.env.BASE_PATH);
 
 export default defineConfig({
 	testDir: './tests',
+	// The analytics specs require builds with a fixture Clarity project ID;
+	// they run through playwright.analytics.config.ts (pnpm test:analytics)
+	// and playwright.analytics-guard.config.ts (pnpm test:analytics-guard).
+	testIgnore: ['analytics.spec.ts', 'analytics-guard.spec.ts'],
 	fullyParallel: true,
 	forbidOnly: !!process.env.CI,
 	retries: process.env.CI ? 2 : 0,
@@ -40,7 +44,10 @@ export default defineConfig({
 	webServer: {
 		// Build the static site for the current target and serve it from its
 		// base path, exactly like the target serves it in production.
-		command: `pnpm build && pnpm preview --port ${PORT} --strictPort`,
+		// PUBLIC_CLARITY_PROJECT_ID is forced EMPTY so a developer exporting
+		// the real ID cannot accidentally build an enabled site that most
+		// tests (which lack Clarity routes) would leak requests from.
+		command: `PUBLIC_CLARITY_PROJECT_ID='' pnpm build && pnpm preview --port ${PORT} --strictPort`,
 		url: `${ORIGIN}${base}/`,
 		reuseExistingServer: !process.env.CI,
 		timeout: 180_000

@@ -68,13 +68,23 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Verify formatting, types, tests and build
+        # Tests run with analytics disabled (empty ID). The final build
+        # uses the public repository variable PUBLIC_CLARITY_PROJECT_ID
+        # (optional: unset = disabled-mode build). This job builds last,
+        # so the uploaded artifact is the final enabled/disabled build.
+        env:
+          PUBLIC_CLARITY_PROJECT_ID: ''
         run: |
           pnpm format:check
           pnpm lint
           pnpm check
           pnpm exec playwright install --with-deps chromium webkit
           pnpm test
-          pnpm build
+
+      - name: Build the site (analytics from repository variable)
+        env:
+          PUBLIC_CLARITY_PROJECT_ID: ${{ vars.PUBLIC_CLARITY_PROJECT_ID }}
+        run: pnpm build
 
       - name: Set up GitHub Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0

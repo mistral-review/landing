@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { cli } from '#lib/commands.ts';
 	import { links, released } from '#lib/links.ts';
+	import { trackSourceLinkClick } from '#lib/services/clarity.service.ts';
 	import CopyCommand from './CopyCommand.svelte';
 	import ReviewCard from './ReviewCard.svelte';
 </script>
@@ -25,9 +26,17 @@
 				<div class="hero__install">
 					<h2 class="hero__install-title">Install the CLI</h2>
 					<p class="hero__os"><b>Linux and macOS</b></p>
-					<CopyCommand command={cli.commands.installShell} name="install Linux and macOS" />
+					<CopyCommand
+						command={cli.commands.installShell}
+						name="install Linux and macOS"
+						tracking={{ type: 'install', platform: 'linux-macos' }}
+					/>
 					<p class="hero__os"><b>Windows PowerShell</b></p>
-					<CopyCommand command={cli.commands.installPowerShell} name="install Windows PowerShell" />
+					<CopyCommand
+						command={cli.commands.installPowerShell}
+						name="install Windows PowerShell"
+						tracking={{ type: 'install', platform: 'windows' }}
+					/>
 					<p class="hero__agent">
 						Prefer an AI agent? <a href="#setup">Copy the install prompt</a> and let it check your system
 						and guide you.
@@ -40,7 +49,7 @@
 			{/if}
 
 			<p class="hero__links">
-				<a href={links.org}>Read the source</a>
+				<a href={links.org} onclick={() => trackSourceLinkClick('hero')}>Read the source</a>
 				<a href="#example">See a real review</a>
 			</p>
 		</div>

@@ -53,6 +53,18 @@ jobs:
       - name: Run tests (desktop and mobile, Chromium and WebKit)
         run: pnpm test
 
+      - name: Run analytics tests against the Pages build (fixture ID, fully offline mocks)
+        run: pnpm test:analytics
+
+      - name: Run analytics tests against the root build (fixture ID, fully offline mocks)
+        run: BASE_PATH=/ pnpm test:analytics
+
+      - name: Run hostname-guard tests against the Pages build (default hosts, localhost blocked)
+        run: pnpm test:analytics-guard
+
+      - name: Run hostname-guard tests against the root build (default hosts, localhost blocked)
+        run: BASE_PATH=/ pnpm test:analytics-guard
+
       - name: Validate workflow files (offline)
         run: node scripts/validate-workflows.mjs
 

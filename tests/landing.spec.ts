@@ -980,3 +980,63 @@ test.describe('sticky header', () => {
 		expect(last!.y + last!.height).toBeLessThanOrEqual(360);
 	});
 });
+
+test.describe('analytics (disabled build — no PUBLIC_CLARITY_PROJECT_ID)', () => {
+	test('emits no Clarity script tag and keeps the CSP strict', async ({ page }) => {
+		await page.goto(LANDING);
+		// No Clarity loader: neither the consent bootstrap nor the vendor tag.
+		await expect(page.locator('script[src*="clarity"]')).toHaveCount(0);
+		// The prerendered CSP does not mention any Clarity origin.
+		const csp = await page
+			.locator('meta[http-equiv="content-security-policy" i]')
+			.getAttribute('content');
+		expect(csp).not.toBeNull();
+		expect(csp).not.toContain('clarity.ms');
+		// The strict default directives are unchanged.
+		expect(csp).toContain("default-src 'self'");
+		expect(csp).toContain("script-src 'self'");
+		expect(csp).toContain("object-src 'none'");
+		expect(csp).not.toContain('unsafe-eval');
+	});
+
+	test('sends no third-party request, even when Clarity endpoints are blocked', async ({
+		page
+	}) => {
+		const requests: string[] = [];
+		page.on('request', (request) => requests.push(request.url()));
+		// Simulate an ad blocker: abort any Clarity request. The glob
+		// `**clarity.ms**` (no slashes) matches ALL Clarity hosts including
+		// www.clarity.ms — `**/clarity.ms/**` would NOT match it.
+		const aborted: string[] = [];
+		await page.route('**clarity.ms**', (route) => {
+			aborted.push(route.request().url());
+			return route.abort();
+		});
+		await page.goto(LANDING);
+		await page.waitForLoadState('networkidle');
+		for (const url of requests) {
+			expect(url.startsWith(ORIGIN)).toBe(true);
+		}
+		// The page stays fully usable: copy buttons work.
+		await expect(page.getByRole('button', { name: 'Copy setup terminal command' })).toBeVisible();
+	});
+
+	test('footer claims the page collects nothing when analytics is disabled', async ({ page }) => {
+		await page.goto(LANDING);
+		// Full normalized sentence comparison — not substring matching.
+		// Protects the exact disabled-footer text including the "cookie and"
+		// spacing (catches the "cookieand" typo).
+		const legal = page.locator('.site-footer__legal');
+		const rawText = await legal.textContent();
+		expect(rawText).not.toBeNull();
+		const normalized = rawText!.replace(/\s+/g, ' ').trim();
+
+		const EXPECTED_DISABLED_FOOTER =
+			'Independent project. Not affiliated with, endorsed by or supported by Mistral AI or GitHub. ' +
+			'Code under Apache-2.0; the bundled fonts keep their own licenses. ' +
+			'This page sets no cookie and collects nothing.';
+
+		expect(normalized).toBe(EXPECTED_DISABLED_FOOTER);
+		await expect(page.getByText(/Audience measurement/i)).toHaveCount(0);
+	});
+});

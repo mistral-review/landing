@@ -3,7 +3,10 @@
  *
  * Single source of truth for every outbound URL of the site, so the migration
  * to the mistral-review GitHub organization only requires editing this file.
- * All links are plain https URLs: the site is static and collects nothing.
+ * All links are plain https URLs: the site is static and collects nothing by
+ * default. When the maintainer enables the optional Microsoft Clarity
+ * analytics at build time, the enabled behavior is documented in the README
+ * "Analytics" section.
  */
 
 const ORG = 'https://github.com/mistral-review';
@@ -103,6 +106,8 @@ export const links = {
 		/** Mistral CLI install and `mistral login` sign-in. */
 		cliQuickstart: `${MISTRAL_DOCS}/studio/mistral-cli/quickstart`
 	},
+	/** Microsoft Privacy Statement, linked from the enabled-analytics footer. */
+	microsoftPrivacyStatement: 'https://www.microsoft.com/privacy/privacystatement',
 	issues: {
 		deployment: `${SOURCE}/issues/3`,
 		cli: `${SOURCE}/issues/4`,

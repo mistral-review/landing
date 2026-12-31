@@ -29,8 +29,11 @@ Reporting in the repository settings for this channel to accept reports.
 ## What not to include
 
 - **Never paste real credentials, API keys, tokens, or personal data.**
-  The site is static and collects nothing, so no secret should ever appear
-  in it; if you find one, report it privately as described above.
+  The site is static and collects nothing **by default**, so no secret
+  should ever appear in it; if you find one, report it privately as
+  described above. When the maintainer enables the optional Microsoft
+  Clarity analytics at build time, the enabled behavior is documented in
+  the README "Analytics" section.
 - Do not include other users' data.
 
 ## Response

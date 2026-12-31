@@ -57,7 +57,11 @@ jobs:
     name: Build, verify and package the root site
     needs: validate
     runs-on: ubuntu-latest
-    # No secrets in this job: the build is reproducible from the commit alone.
+    # No secrets in this job. The build depends on the public repository
+    # variable PUBLIC_CLARITY_PROJECT_ID (optional: unset = disabled-mode
+    # build). It is forced EMPTY for all test builds so disabled-mode
+    # tests pass, then set from vars.PUBLIC_CLARITY_PROJECT_ID for the
+    # FINAL enabled build that is uploaded — after all tests have run.
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -88,19 +92,43 @@ jobs:
       - name: Install Playwright browsers (Chromium and WebKit)
         run: pnpm exec playwright install --with-deps chromium webkit
 
-      - name: Run the browser tests against the Pages build (/landing/)
+      - name: Run the browser tests against the Pages build (/landing/, analytics disabled)
         run: pnpm test
+        env:
+          PUBLIC_CLARITY_PROJECT_ID: ''
 
-      - name: Build the production root site
-        run: BASE_PATH=/ pnpm build
-
-      - name: Run the browser tests against the production root build
+      - name: Run the browser tests against the production root build (analytics disabled)
         run: BASE_PATH=/ pnpm test
+        env:
+          PUBLIC_CLARITY_PROJECT_ID: ''
+
+      - name: Run the analytics tests against the Pages build (fixture ID, offline mocks)
+        run: pnpm test:analytics
+
+      - name: Run the analytics tests against the production root build (fixture ID, offline mocks)
+        run: BASE_PATH=/ pnpm test:analytics
+
+      - name: Run the hostname-guard tests against the Pages build (default hosts, localhost blocked)
+        run: pnpm test:analytics-guard
+
+      - name: Run the hostname-guard tests against the production root build (default hosts, localhost blocked)
+        run: BASE_PATH=/ pnpm test:analytics-guard
 
       - name: Validate workflow files (offline)
         run: node scripts/validate-workflows.mjs
 
-      - name: Simulate the S3 upload (offline dry run)
+      - name: Build the final production root site (analytics enabled from repository variable)
+        # This is the build that gets uploaded. It runs AFTER all tests so
+        # the test builds above are always disabled-mode (empty ID). The
+        # public repository variable PUBLIC_CLARITY_PROJECT_ID is optional:
+        # when unset, the production build is also disabled-mode.
+        run: BASE_PATH=/ pnpm build
+        env:
+          PUBLIC_CLARITY_PROJECT_ID: ${{ vars.PUBLIC_CLARITY_PROJECT_ID }}
+
+      - name: Simulate the S3 upload of the final artifact (offline dry run)
+        # Runs AFTER the final build so it checks the actual artifact that
+        # will be uploaded, not a leftover test build.
         run: node scripts/upload-site.mjs --dir build --bucket offline-validation.invalid --dry-run
 
       - name: Upload the immutable build artifact

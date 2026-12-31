@@ -1,4 +1,10 @@
 <script lang="ts">
+	import {
+		trackAiPromptCopy,
+		trackInstallCommandCopy,
+		trackSetupCommandCopy,
+		type SetupCommandName
+	} from '#lib/services/clarity.service.ts';
 	import Icon from './Icon.svelte';
 
 	interface Props {
@@ -13,9 +19,19 @@
 		 * "prompt". Both paste kinds share the light chip styling.
 		 */
 		kind?: 'command' | 'comment' | 'prompt';
+		/**
+		 * Analytics category for the copy event, when the command is an
+		 * install command or a setup/lifecycle command. Omitted for comment
+		 * chips (bot mentions) which are not tracked. Categorical only:
+		 * the command text itself is never sent.
+		 */
+		tracking?:
+			| { type: 'install'; platform: 'linux-macos' | 'windows' }
+			| { type: 'setup'; command: SetupCommandName }
+			| { type: 'ai-prompt' };
 	}
 
-	let { command, name, kind = 'command' }: Props = $props();
+	let { command, name, kind = 'command', tracking }: Props = $props();
 
 	let status = $state<'idle' | 'copied' | 'manual'>('idle');
 	let codeElement = $state<HTMLElement | null>(null);
@@ -30,6 +46,16 @@
 				: ''
 	);
 
+	/** Fire the categorical analytics event for a successful copy. */
+	function trackCopy(): void {
+		if (!tracking) return;
+		// Vendor-error isolation lives in the clarity service (callClarity):
+		// a throwing vendor never reaches this caller.
+		if (tracking.type === 'install') trackInstallCommandCopy(tracking.platform);
+		else if (tracking.type === 'setup') trackSetupCommandCopy(tracking.command);
+		else if (tracking.type === 'ai-prompt') trackAiPromptCopy();
+	}
+
 	async function copyCommand(): Promise<void> {
 		try {
 			await navigator.clipboard.writeText(command);
@@ -40,7 +66,12 @@
 			// manually with the keyboard.
 			status = 'manual';
 			selectCommand();
+			return;
 		}
+		// Fire analytics AFTER the copy result is set, isolated from the
+		// clipboard try/catch so a vendor error never shows "Clipboard
+		// unavailable" after a successful copy.
+		trackCopy();
 	}
 
 	function selectCommand(): void {

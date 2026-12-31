@@ -25,6 +25,8 @@
 		"lint:fix": "eslint . --fix --max-warnings 0",
 		"test": "playwright test",
 		"test:root": "BASE_PATH=/ playwright test",
+		"test:analytics": "playwright test --config playwright.analytics.config.ts",
+		"test:analytics-guard": "playwright test --config playwright.analytics-guard.config.ts",
 		"test:install": "playwright install chromium",
 		"validate:workflows": "node scripts/validate-workflows.mjs"
 	},

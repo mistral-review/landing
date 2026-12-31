@@ -289,6 +289,168 @@ HTTP-only protections such as HSTS and frame-ancestors cannot be implemented
 with HTML meta tags. Do not change the infrastructure or add a new proxy solely
 to satisfy crawler warnings without evaluating the operational trade-offs.
 
+## Analytics (Microsoft Clarity, maintainer-enabled at build time)
+
+The site supports audience measurement through
+[Microsoft Clarity](https://learn.microsoft.com/en-us/clarity/setup-and-installation/clarity-setup),
+**disabled by default** and enabled only when the maintainer sets
+`PUBLIC_CLARITY_PROJECT_ID` at build time. This is landing-page analytics
+only — not telemetry for the CLI or the hosted review worker.
+
+### Configuration
+
+Set the `PUBLIC_CLARITY_PROJECT_ID` environment variable at **build time**:
+
+```sh
+PUBLIC_CLARITY_PROJECT_ID=your-public-project-id pnpm build
+# or for the root target:
+PUBLIC_CLARITY_PROJECT_ID=your-public-project-id pnpm build:root
+```
+
+The project ID is a **public identifier** (it appears in the page HTML, like
+every Clarity snippet). It is distinct from the private **Data Export API
+token**, which must never appear in this repository or in CI logs.
+
+When the variable is missing or empty, analytics is **disabled cleanly**: no
+script is loaded, no third-party request is made, the CSP is not widened, and
+the footer keeps its "collects nothing" claim. The ID is injected only for
+build commands — `pnpm dev` never injects it. For `pnpm preview` of an
+enabled build, the runtime loader's hostname guard prevents the vendor tag
+from loading on any non-allowed host (localhost included).
+
+### How it works
+
+- `vite.config.ts` reads `PUBLIC_CLARITY_PROJECT_ID` and injects it as
+  `__CLARITY_PROJECT_ID__` (read through `src/lib/analytics.ts`). It also
+  injects `__CLARITY_ALLOWED_HOSTS__` from `PUBLIC_CLARITY_ALLOWED_HOSTS`
+  (defaults to the two production domains). It widens the hash-based CSP
+  **only** for the documented Clarity origins: `script-src` adds the exact
+  `https://www.clarity.ms` (no wildcard); `connect-src` and `img-src` add
+  `https://www.clarity.ms` and `https://*.clarity.ms` (Microsoft-documented
+  wildcard covering the load-balanced letter hosts a–z). No `unsafe-eval`,
+  no unrelated directive is weakened. `c.bing.com` is omitted because ad
+  storage is denied.
+- `src/routes/+layout.svelte` emits two same-origin classic script tags only
+  when analytics is enabled: `static/clarity-consent.js` (queue stub +
+  ConsentV2 default-denied) and `static/clarity-loader.js` (runtime loader).
+  The vendor tag URL **never appears in the static HTML**.
+- `static/clarity-loader.js` is the **runtime loader**. It reads the project
+  ID and allowed hosts from `data-` attributes, checks `location.hostname`
+  **before** inserting the vendor tag, and exits silently on disallowed hosts
+  (localhost, preview): zero vendor requests, zero console errors. On
+  allowed hosts it inserts the async vendor tag exactly once
+  (`window.__clarityLoaderLoaded` guard). This prevents `pnpm preview` of
+  an enabled build from loading the production tag on localhost.
+- `static/clarity-consent.js` sets up the Clarity queue and calls
+  `clarity('consentv2', { ad_Storage: 'denied', analytics_Storage: 'denied' })`
+  — **consent defaults to denied** for both categories, per
+  [Microsoft's ConsentV2 guidance](https://learn.microsoft.com/en-us/clarity/clarity-consent-api-v2).
+  The confirmed model (maintainer decision, issue #13) is **cookieless
+  denied mode**: on allowed production hosts, Clarity loads for every visit
+  with analytics and advertising cookies denied by default. Technical data
+  (IP address, browser details, page-view identifier) and usage data (pages
+  viewed, clicks, scrolling, campaign link) are sent to Microsoft. This is
+  disclosed in the enabled-build footer with a link to the Microsoft Privacy
+  Statement.
+- `src/lib/services/clarity.service.ts` centralizes every semantic event with
+  typed helpers (analogous to the Boldify `clarity.service.ts` pattern).
+  A runtime hostname guard (`clarityAllowedHosts`) blocks all events and
+  tags on non-allowed hosts. Events fire for: install-command copy (label:
+  `platform`), AI setup-prompt copy, setup/lifecycle command copy (label:
+  `command`), setup-guide link clicks, source-link clicks (label:
+  `cta_location`), release/download link clicks (label: `release_target`)
+  and documentation link clicks (label: `doc`). **Only safe categorical
+  labels are sent** — never command contents, key values, URLs with secrets,
+  typed input or personal data. A copied command or clicked download is
+  tracked as a copy/click, not as an installation. Analytics errors are
+  isolated from copy feedback.
+- UTM parameters (`utm_source`, `utm_medium`, `utm_campaign`, `utm_content`)
+  are preserved as Clarity session tags on page load, so social posts can be
+  correlated with aggregated visits. Values must match `^[a-z0-9_-]{1,64}$`
+  (categorical slug); anything else (emails, URLs, free text) is silently
+  dropped. No other query parameter is read.
+
+### Deployment configuration
+
+The deploy workflows read the public repository variable
+`PUBLIC_CLARITY_PROJECT_ID` (Settings → Variables → Actions). It is **not a
+secret**. Test builds force it empty (disabled mode); the final uploaded
+build uses the variable value. When unset, production builds are
+disabled-mode. `PUBLIC_CLARITY_ALLOWED_HOSTS` defaults to
+`mistral-review.com,mistral-review.github.io` and is only overridden for
+test builds (to include `localhost`).
+
+### Project settings (Clarity dashboard)
+
+When enabling Clarity in production, configure the project to:
+
+- **Masking mode**: Clarity offers **Balanced** (the default) and **Strict**
+  masking as dashboard settings. Balanced masks content Clarity identifies
+  as sensitive, including numbers and email addresses; input fields are
+  masked in every mode. Strict additionally masks all text and images in
+  session recordings. The masking mode is a dashboard setting to choose at
+  enablement time — it is not active until the maintainer selects it in the
+  Clarity project settings.
+- Keep **consent mode** enabled with default-denied for EEA/UK/Switzerland
+  visitors.
+
+### Tests
+
+- `pnpm test` and `pnpm test:root` run against a build **without** the project
+  ID (forced empty in `playwright.config.ts`): they verify that no Clarity
+  script is emitted, the CSP stays strict, no third-party request is made,
+  and the footer claims the page collects nothing.
+- `pnpm test:analytics` (config: `playwright.analytics.config.ts`) builds with
+  a **fixture** project ID (`fixturetestid12345`, never the production ID)
+  and `localhost` in the allowed-host list. The runtime loader inserts the
+  vendor tag; all Clarity endpoints are fully contained offline through
+  Playwright route interception (glob `**clarity.ms**`). Tests verify:
+  exactly one vendor request (counted, not just script tags), consent
+  default-denied via the real queue stub, events firing once with
+  categorical labels only, UTM validation (positive + negative), POSITIVE
+  CSP (mocked `k.clarity.ms/collect` succeeds), NEGATIVE CSP (forbidden host
+  blocked before network — route never reached), copy resilience (throwing
+  vendor still shows "Copied"), and full containment (abort count >= 1).
+  Runs on Chromium + WebKit, both targets. No real Clarity endpoint is
+  contacted.
+- `pnpm test:analytics-guard` (config: `playwright.analytics-guard.config.ts`)
+  builds with the fixture ID but **default** allowed hosts (production only).
+  Served on localhost, the runtime loader must refuse to insert the vendor
+  tag: zero vendor requests, zero vendor loaded flag, zero events/UTM, no
+  console errors. This is the blocker regression test. Runs on Chromium +
+  WebKit, both targets.
+
+Both analytics configs are **fail-closed contained by construction** — no
+environment variable or manual step is involved:
+
+- Each config starts `scripts/deny-all-proxy.mjs` itself as a second
+  `webServer` entry (`reuseExistingServer: false`) on **127.0.0.1:8877** and
+  always sets `use.proxy`, so all browser traffic goes through the proxy.
+  An occupied port, a wrong process on the port, or a missing proxy script
+  fails the run **before any browser launches** — there is no silent
+  direct-network fallback.
+- `scripts/containment-global-setup.ts` verifies the proxy's identity
+  (name/version/port/live pid via `GET /__proxy_identity__`) and that its
+  fresh per-run log exists and is empty before tests start.
+- `scripts/containment-global-teardown.ts` fails the run if the log is
+  missing, unreadable, or contains **any** denied request — including in
+  otherwise passing suites — and never masks test failures. Teardown runs
+  even when tests fail.
+- The proxy denies and logs every non-loopback destination (exact
+  `localhost`/`127.0.0.1`/`::1` only — lookalikes and forged `Host`
+  headers are denied and logged with both the URL host and the header).
+  Loopback traffic is forwarded and recorded in a separate access log.
+  Evidence lives in `proxy-logs/` (gitignored): one `denied-*.log` per run,
+  never truncated by a second start (EADDRINUSE exits before any file is
+  touched), plus a `.teardown` marker per run.
+- `node scripts/verify-containment-browser.mjs` is a standalone real-browser
+  proof (Chromium + WebKit): loopback pages load through the proxy, external
+  HTTP gets a proxy 403, external HTTPS fails at CONNECT, and the logs
+  record exactly that.
+
+The **real** Clarity project is validated only after the maintainer deploys an
+authorized build with the production project ID.
+
 ## Testing
 
 `pnpm test` builds the site, serves it at `http://localhost:4173/landing/` and runs
@@ -319,7 +481,12 @@ so the clipboard read-back is only asserted on Chromium.
 
 - All site content, code comments and documentation are in English.
 - No secrets, no key collection, no GitHub callback, no relay of pull request
-  events: the site is fully static and makes no external request.
+  events: the site is fully static. The only optional third-party request is
+  the Microsoft Clarity analytics tag (see "Analytics" above), disabled
+  by default; without `PUBLIC_CLARITY_PROJECT_ID` at build time the site makes
+  no external request at all. When enabled by the maintainer at build time,
+  Clarity loads on allowed production hosts with analytics and advertising
+  cookies denied by default (cookieless denied mode, maintainer-confirmed).
 - GitHub Actions workflows pin every action to a full commit SHA, keep
   top-level permissions read-only, and are linted offline by
   `pnpm validate:workflows` (a CI step). Deploy workflows are
