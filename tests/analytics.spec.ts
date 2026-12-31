@@ -574,16 +574,27 @@ test.describe('analytics (enabled build — fixture project ID, fully offline mo
 		await page.goto(LANDING);
 		const legal = page.locator('.site-footer__legal');
 
-		// The maintainer-confirmed enabled-footer sentence (cookieless denied
-		// mode). Whitespace-tolerant regexes: HTML wraps text across lines.
-		await expect(legal).toContainText(
-			/This site uses Microsoft Clarity\s+to\s+measure\s+its\s+audience/i
-		);
-		await expect(legal).toContainText(/technical\s+data/i);
-		await expect(legal).toContainText(/IP\s+address/i);
-		await expect(legal).toContainText(/usage\s+data/i);
-		await expect(legal).toContainText(/sent\s+to\s+Microsoft/i);
-		await expect(legal).toContainText(/cookies\s+are\s+denied\s+by\s+default/i);
+		// Full normalized sentence comparison — not substring matching.
+		// This protects every clause of the maintainer-confirmed text:
+		// deleting "browser details and a page-view identifier" or changing
+		// "advertising" to "other" must FAIL this test.
+		const rawText = await legal.textContent();
+		expect(rawText).not.toBeNull();
+		// Normalize: collapse all whitespace (including newlines from HTML
+		// source wrapping) to single spaces, then trim.
+		const normalized = rawText!.replace(/\s+/g, ' ').trim();
+
+		const EXPECTED_ENABLED_FOOTER =
+			'Independent project. Not affiliated with, endorsed by or supported by Mistral AI or GitHub. ' +
+			'Code under Apache-2.0; the bundled fonts keep their own licenses. ' +
+			'This site uses Microsoft Clarity to measure its audience. ' +
+			'When you visit, technical data (such as your IP address, browser details and a page-view identifier) ' +
+			'and usage data (such as pages viewed, clicks, scrolling and the campaign link you came from) ' +
+			'are sent to Microsoft. ' +
+			"Clarity's analytics and advertising cookies are denied by default. " +
+			'See the Microsoft Privacy Statement.';
+
+		expect(normalized).toBe(EXPECTED_ENABLED_FOOTER);
 
 		// The Microsoft Privacy Statement link is present and points to the
 		// centralized URL.
@@ -600,8 +611,6 @@ test.describe('analytics (enabled build — fixture project ID, fully offline mo
 		await expect(legal).not.toContainText(/collects\s+nothing/i);
 		await expect(legal).not.toContainText(/anonymous/i);
 		await expect(legal).not.toContainText(/anonymised/i);
-		// Enabled builds must NOT claim "sets no cookie" (cookie behavior is
-		// not yet validated on an authorized deploy).
 		await expect(legal).not.toContainText(/sets\s+no\s+cookie/i);
 	});
 
@@ -609,6 +618,7 @@ test.describe('analytics (enabled build — fixture project ID, fully offline mo
 		page
 	}) => {
 		// Mock vendor that THROWS on every clarity() call after load.
+		// The vendor tag request during page load is contained by this mock.
 		await page.route('**clarity.ms**', (route) => {
 			const url = route.request().url();
 			if (url === `https://www.clarity.ms/tag/${FIXTURE_ID}`) {
@@ -628,6 +638,23 @@ test.describe('analytics (enabled build — fixture project ID, fully offline mo
 			return route.abort();
 		});
 
+		// Deny ALL non-local connections at the route level. Any request to
+		// a non-localhost origin that is NOT the mocked vendor tag is a
+		// containment failure. This catches WebKit's behavior of attempting
+		// real TCP connections even when a navigation route is aborted.
+		const deniedExternal: string[] = [];
+		await page.route('**/*', (route) => {
+			const url = route.request().url();
+			const isLocal =
+				url.startsWith('http://localhost:') || url.startsWith('data:') || url.startsWith('blob:');
+			const isMockedVendorTag = url === `https://www.clarity.ms/tag/${FIXTURE_ID}`;
+			if (!isLocal && !isMockedVendorTag) {
+				deniedExternal.push(url);
+				return route.abort();
+			}
+			return route.continue();
+		});
+
 		await page.goto(LANDING);
 		await page.waitForLoadState('networkidle');
 
@@ -642,12 +669,51 @@ test.describe('analytics (enabled build — fixture project ID, fully offline mo
 		const releasesLink = cliNav.getByRole('link', { name: 'Releases' });
 		await expect(releasesLink).toBeVisible();
 
-		// Click the link — it should navigate normally despite the throwing vendor.
-		// We intercept the navigation to avoid leaving the test origin.
-		await page.route('https://github.com/**', (route) => route.abort());
+		// Install a page-level click listener (capture phase) that calls
+		// preventDefault(). This avoids any real navigation — and thus any
+		// real network connection — while still exercising the onclick
+		// handler chain. We record whether the click was ALREADY cancelled
+		// before our listener runs: it must NOT be, proving the throwing
+		// vendor did not preventDefault (service isolation works).
+		await page.evaluate(() => {
+			(window as unknown as { __clickWasCancelled: boolean }).__clickWasCancelled = false;
+			document.addEventListener(
+				'click',
+				(event) => {
+					const target = event.target as HTMLElement;
+					const link = target.closest('a');
+					if (link?.textContent?.includes('Releases')) {
+						(window as unknown as { __clickWasCancelled: boolean }).__clickWasCancelled =
+							event.defaultPrevented;
+						event.preventDefault();
+					}
+				},
+				true // capture phase
+			);
+		});
+
+		// Clear the denied-external log: the vendor tag request during page
+		// load is expected and contained. We now prove the CLICK itself
+		// produces zero external connection attempts.
+		deniedExternal.length = 0;
+
 		await releasesLink.click();
+
+		// The click was NOT already cancelled before our listener — proving
+		// the throwing vendor did not preventDefault (the error was swallowed
+		// by callClarity, not propagated to the event handler).
+		const wasCancelled = await page.evaluate(
+			() => (window as unknown as { __clickWasCancelled: boolean }).__clickWasCancelled
+		);
+		expect(wasCancelled).toBe(false);
 
 		// No page error was caused by the throwing vendor.
 		expect(pageErrors).toHaveLength(0);
+
+		// ZERO external connection attempts from the click — in any engine.
+		// This is the fully-offline guarantee: preventDefault() means the
+		// browser never initiates a navigation, so no TCP connection is
+		// attempted (unlike route-abort, which WebKit may still connect).
+		expect(deniedExternal).toHaveLength(0);
 	});
 });

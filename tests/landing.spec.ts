@@ -1023,12 +1023,20 @@ test.describe('analytics (disabled build — no PUBLIC_CLARITY_PROJECT_ID)', () 
 
 	test('footer claims the page collects nothing when analytics is disabled', async ({ page }) => {
 		await page.goto(LANDING);
-		// Full sentence assertion: catches the "cookieand" typo (missing
-		// space before the {#if} block). Uses a whitespace-tolerant regex
-		// because the HTML source wraps the text across lines.
+		// Full normalized sentence comparison — not substring matching.
+		// Protects the exact disabled-footer text including the "cookie and"
+		// spacing (catches the "cookieand" typo).
 		const legal = page.locator('.site-footer__legal');
-		await expect(legal).toContainText(/This page sets no cookie\s+and\s+collects nothing\./);
-		await expect(legal).not.toContainText(/cookieand/);
+		const rawText = await legal.textContent();
+		expect(rawText).not.toBeNull();
+		const normalized = rawText!.replace(/\s+/g, ' ').trim();
+
+		const EXPECTED_DISABLED_FOOTER =
+			'Independent project. Not affiliated with, endorsed by or supported by Mistral AI or GitHub. ' +
+			'Code under Apache-2.0; the bundled fonts keep their own licenses. ' +
+			'This page sets no cookie and collects nothing.';
+
+		expect(normalized).toBe(EXPECTED_DISABLED_FOOTER);
 		await expect(page.getByText(/Audience measurement/i)).toHaveCount(0);
 	});
 });
