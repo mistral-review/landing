@@ -51,6 +51,19 @@
 </header>
 
 <style>
+	/* Sticky is a progressive enhancement: without JavaScript the header stays
+	   in flow, so the always-expanded navigation remains reachable on short
+	   screens. The background reuses the page tokens (opaque, theme-aware) and
+	   the hairline separates the stuck header from the content scrolling under
+	   it without shifting the layout. */
+	:global(.js) .site-header {
+		position: sticky;
+		top: 0;
+		z-index: 5; /* above the hero art (1-2), below the skip link (10) */
+		background: var(--ivory);
+		box-shadow: 0 1px 0 var(--sand);
+	}
+
 	.site-header__inner {
 		display: flex;
 		flex-wrap: wrap;
@@ -58,6 +71,13 @@
 		justify-content: space-between;
 		gap: 0.5rem 1.5rem;
 		padding-block: 1rem;
+	}
+
+	/* Short screens: keep the stuck header compact. */
+	@media (max-height: 32rem) {
+		.site-header__inner {
+			padding-block: 0.5rem;
+		}
 	}
 
 	.brand {
@@ -137,6 +157,13 @@
 		:global(.js) .site-nav a {
 			min-height: 3rem;
 			font-size: 1.25rem;
+		}
+		/* On short screens the open menu scrolls inside the stuck header
+		   instead of pushing its last links out of reach. */
+		:global(.js) .menu-button[aria-expanded='true'] + .site-nav {
+			max-height: calc(100vh - 5rem);
+			max-height: calc(100dvh - 5rem);
+			overflow-y: auto;
 		}
 	}
 </style>

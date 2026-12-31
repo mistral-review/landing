@@ -74,6 +74,10 @@
 
 	--gutter: 1.25rem;
 	--section: 5rem;
+	/* Height of the compact sticky header (see SiteHeader.svelte): fragment
+	   navigations scroll clear of it via scroll-padding-top below. Everything
+	   is rem-based, so the header and this value scale together. */
+	--header-h: 4.75rem;
 	--px: 3px; /* pixel of the hero landscape */
 	--dot: 3px; /* pixel of frames and buttons */
 	--focus: var(--local);
@@ -120,6 +124,13 @@
 html {
 	-webkit-text-size-adjust: 100%;
 	text-size-adjust: 100%;
+}
+
+/* Fragment navigations (nav links, skip link, direct hashes) land below the
+   sticky header; the [id] scroll margin adds the visible gap. Without
+   JavaScript the header stays in flow and needs no padding. */
+html.js {
+	scroll-padding-top: var(--header-h);
 }
 
 body {
