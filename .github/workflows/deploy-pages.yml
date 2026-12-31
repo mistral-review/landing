@@ -47,8 +47,8 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     permissions:
       contents: read
-      pages: write
-      id-token: write
+      pages: write # Required to publish the GitHub Pages site.
+      id-token: write # Required for the Pages deployment's OIDC token.
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -178,9 +178,11 @@ jobs:
 
       - name: Initialize the partial S3 backend
         working-directory: infra
+        env:
+          SCW_STATE_BUCKET: ${{ vars.SCW_STATE_BUCKET }}
         run: |
           tofu init -input=false \
-            -backend-config="bucket=${{ vars.SCW_STATE_BUCKET }}" \
+            -backend-config="bucket=${SCW_STATE_BUCKET}" \
             -backend-config="region=fr-par"
 
       - name: Plan and apply the infrastructure
@@ -229,10 +231,12 @@ jobs:
         run: aws --version
 
       - name: Upload immutable assets first, then HTML
+        env:
+          SITE_BUCKET: ${{ needs.deploy-infra.outputs.site_bucket }}
         run: |
           node scripts/upload-site.mjs \
             --dir build \
-            --bucket "${{ needs.deploy-infra.outputs.site_bucket }}" \
+            --bucket "$SITE_BUCKET" \
             --endpoint-url https://s3.fr-par.scw.cloud \
             --region fr-par
 
@@ -250,9 +254,11 @@ jobs:
           persist-credentials: false
 
       - name: Purge the pipeline cache and wait for completion
+        env:
+          PIPELINE_ID: ${{ needs.deploy-infra.outputs.pipeline_id }}
         run: |
           node scripts/invalidate-edge.mjs \
-            --pipeline-id "${{ needs.deploy-infra.outputs.pipeline_id }}" \
+            --pipeline-id "$PIPELINE_ID" \
             --all \
             --wait \
             --wait-interval-ms 5000 \
@@ -273,9 +279,11 @@ jobs:
         # attempts, ~5 minutes total): on the first deploy the apex DNS
         # record and the managed TLS certificate can take minutes to
         # propagate before HTTPS serves the site.
+        env:
+          SITE_URL: ${{ needs.deploy-infra.outputs.site_url }}
         run: |
           node scripts/smoke-test.mjs \
-            --url "${{ needs.deploy-infra.outputs.site_url }}" \
+            --url "$SITE_URL" \
             --expect-canonical "https://mistral-review.com/" \
             --retries 12 \
             --retry-delay-ms 5000 \
