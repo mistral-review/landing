@@ -31,6 +31,18 @@ manual fallback) and the production root site `https://mistral-review.com/`
   Clarity project ID but **default** allowed hosts (production only). Served
   on localhost, asserts the runtime loader inserts zero vendor tags, zero
   vendor requests, zero events — the blocker regression test.
+
+Both analytics configs are fail-closed contained by construction: they start
+`scripts/deny-all-proxy.mjs` themselves (webServer, `reuseExistingServer:
+false`, port 8877) and always set `use.proxy` — no environment switch.
+`scripts/containment-global-setup.ts` verifies proxy identity before any
+browser launches; `scripts/containment-global-teardown.ts` fails the run on
+any denied external request recorded in the per-run log (`proxy-logs/`,
+gitignored), on a missing/unreadable log, or when no log was recorded —
+even in otherwise passing suites, without masking test failures. See the
+README "Analytics → Tests" section and
+`scripts/verify-containment-browser.mjs` (standalone real-browser proof).
+
 - `pnpm validate:workflows`: offline lint of `.github/workflows/` (pinned
   SHAs, permissions, deploy gates, secret scoping, required check name).
 

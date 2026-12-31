@@ -420,6 +420,34 @@ When enabling Clarity in production, configure the project to:
   console errors. This is the blocker regression test. Runs on Chromium +
   WebKit, both targets.
 
+Both analytics configs are **fail-closed contained by construction** — no
+environment variable or manual step is involved:
+
+- Each config starts `scripts/deny-all-proxy.mjs` itself as a second
+  `webServer` entry (`reuseExistingServer: false`) on **127.0.0.1:8877** and
+  always sets `use.proxy`, so all browser traffic goes through the proxy.
+  An occupied port, a wrong process on the port, or a missing proxy script
+  fails the run **before any browser launches** — there is no silent
+  direct-network fallback.
+- `scripts/containment-global-setup.ts` verifies the proxy's identity
+  (name/version/port/live pid via `GET /__proxy_identity__`) and that its
+  fresh per-run log exists and is empty before tests start.
+- `scripts/containment-global-teardown.ts` fails the run if the log is
+  missing, unreadable, or contains **any** denied request — including in
+  otherwise passing suites — and never masks test failures. Teardown runs
+  even when tests fail.
+- The proxy denies and logs every non-loopback destination (exact
+  `localhost`/`127.0.0.1`/`::1` only — lookalikes and forged `Host`
+  headers are denied and logged with both the URL host and the header).
+  Loopback traffic is forwarded and recorded in a separate access log.
+  Evidence lives in `proxy-logs/` (gitignored): one `denied-*.log` per run,
+  never truncated by a second start (EADDRINUSE exits before any file is
+  touched), plus a `.teardown` marker per run.
+- `node scripts/verify-containment-browser.mjs` is a standalone real-browser
+  proof (Chromium + WebKit): loopback pages load through the proxy, external
+  HTTP gets a proxy 403, external HTTPS fails at CONNECT, and the logs
+  record exactly that.
+
 The **real** Clarity project is validated only after the maintainer deploys an
 authorized build with the production project ID.
 
