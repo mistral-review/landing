@@ -22,8 +22,9 @@
  *   secrets) are deleted manually from the inventory it prints
  *   (internal/uninstall/uninstall.go).
  * - `doctor` is read-only, never prints a secret and never prompts for a
- *   key: it only reports whether MISTRAL_API_KEY is set
- *   (internal/doctor/doctor.go).
+ *   key: when MISTRAL_API_KEY is set in the environment, it uses it for
+ *   read-only checks of the remote deployment, trigger events and
+ *   workspace identity (internal/doctor/doctor.go).
  */
 
 import { links } from './links.ts';
@@ -80,7 +81,9 @@ export const cli = {
 		selfUpdate: 'mistral-review self-update',
 		/**
 		 * Diagnose rights, worker, bindings, webhook and trigger. Read-only:
-		 * never prompts for a key, only reports whether one is set.
+		 * never prompts for a key; when one is set in the environment, uses
+		 * it for read-only checks of the remote deployment, trigger events
+		 * and workspace identity.
 		 */
 		doctor: 'mistral-review doctor',
 		/**

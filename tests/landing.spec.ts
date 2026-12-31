@@ -349,8 +349,12 @@ test.describe('landing page', () => {
 		// Runtime credentials are explained separately: the worker uses the
 		// GitHub App secrets in the Studio Secrets Manager, not the key.
 		await expect(page.getByText(/At runtime, neither is used/i)).toBeVisible();
-		// Doctor never prompts for a key: it only reports whether one is set.
+		// Doctor never prompts for a key; when one is set, it uses it for
+		// read-only checks of the remote deployment, events and identity.
 		await expect(page.getByText(/doctor never prompts for a key/i)).toBeVisible();
+		await expect(page.getByText(/read-only checks of the remote deployment/i)).toBeVisible();
+		// The inaccurate "only reports whether one is set" claim is gone.
+		await expect(page.getByText(/only reports whether/i)).toHaveCount(0);
 		// A verified link to create the key in the Mistral Console.
 		await expect(
 			page.getByRole('link', { name: 'Mistral Console', exact: true }).first()

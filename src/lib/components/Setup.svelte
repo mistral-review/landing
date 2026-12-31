@@ -127,8 +127,9 @@
 				authenticates to GitHub with your own App's secrets, provisioned by setup in the Mistral
 				Studio Secrets Manager. Mistral bills the workspace for model usage — the provisioning key
 				is not a billing key. Later, <code>update</code> reads the key from the environment and asks
-				once with a hidden prompt when it is unset; <code>doctor</code> never prompts for a key — it only
-				reports whether one is set.
+				once with a hidden prompt when it is unset; <code>doctor</code> never prompts for a key — when
+				one is set in the environment, it uses it for read-only checks of the remote deployment, trigger
+				events and workspace identity, and never prints it.
 			</p>
 			<p class="auth__never">
 				<b>Never paste a key into this site, a chat or a command-line argument.</b> Set
