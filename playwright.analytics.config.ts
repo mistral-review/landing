@@ -6,8 +6,10 @@ const ORIGIN = `http://localhost:${PORT}`;
 
 // Analytics-enabled test target: same base-path selection as the main
 // config, but the build injects a FIXTURE Clarity project ID (never the
-// production ID). The vendor script is mocked in the spec through route
-// interception; no real Clarity endpoint is contacted.
+// production ID) and allows localhost as an analytics host (the production
+// hostname guard would otherwise block all events on localhost). ALL
+// Clarity/vendor endpoints are fully contained offline through Playwright
+// route interception in the spec — no real Clarity endpoint is contacted.
 const base = resolveBasePath(process.env.BASE_PATH);
 
 // Fixture ID: deliberately not the production project ID from issue #13.
@@ -32,10 +34,18 @@ export default defineConfig({
 		{
 			name: 'mobile',
 			use: { ...devices['Pixel 7'] }
+		},
+		{
+			name: 'desktop-webkit',
+			use: { ...devices['Desktop Safari'] }
+		},
+		{
+			name: 'mobile-webkit',
+			use: { ...devices['Pixel 7'], browserName: 'webkit' }
 		}
 	],
 	webServer: {
-		command: `PUBLIC_CLARITY_PROJECT_ID=${FIXTURE_CLARITY_ID} pnpm build && pnpm preview --port ${PORT} --strictPort`,
+		command: `PUBLIC_CLARITY_PROJECT_ID=${FIXTURE_CLARITY_ID} PUBLIC_CLARITY_ALLOWED_HOSTS=localhost pnpm build && pnpm preview --port ${PORT} --strictPort`,
 		url: `${ORIGIN}${base}/`,
 		reuseExistingServer: !process.env.CI,
 		timeout: 180_000

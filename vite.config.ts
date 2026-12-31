@@ -27,6 +27,19 @@ export default defineConfig(({ command }) => {
 		command === 'build' ? (process.env.PUBLIC_CLARITY_PROJECT_ID?.trim() ?? '') : '';
 	const analyticsEnabled = clarityProjectId !== '';
 
+	// Hostname guard: which hosts may send analytics. Defaults to the two
+	// production domains. Test builds override via PUBLIC_CLARITY_ALLOWED_HOSTS
+	// (comma-separated) to include localhost — production builds never do.
+	// This prevents `pnpm preview` of an enabled build on localhost from
+	// sending data to the production Clarity project.
+	const clarityAllowedHosts = (
+		process.env.PUBLIC_CLARITY_ALLOWED_HOSTS?.trim() ||
+		'mistral-review.com,mistral-review.github.io'
+	)
+		.split(',')
+		.map((h) => h.trim())
+		.filter(Boolean);
+
 	return {
 		build: {
 			// Keep bundled fonts on the same origin under the prerendered CSP.
@@ -39,7 +52,8 @@ export default defineConfig(({ command }) => {
 		// through src/lib/analytics.ts).
 		define: {
 			__SITE_BASE_PATH__: JSON.stringify(base),
-			__CLARITY_PROJECT_ID__: JSON.stringify(analyticsEnabled ? clarityProjectId : null)
+			__CLARITY_PROJECT_ID__: JSON.stringify(analyticsEnabled ? clarityProjectId : null),
+			__CLARITY_ALLOWED_HOSTS__: JSON.stringify(clarityAllowedHosts)
 		},
 		plugins: [
 			sveltekit({
@@ -58,9 +72,11 @@ export default defineConfig(({ command }) => {
 				}),
 				// Static hosting cannot set response headers here. Kit emits a hash-based
 				// CSP meta tag for prerendered pages. Leave dev/HMR unrestricted.
-				// When Clarity is enabled, only the documented Clarity origins are added
-				// (script, connect and image) — no wildcard, no unsafe-eval, and no
-				// unrelated directive is weakened. When disabled, the CSP is unchanged.
+				// When Clarity is enabled, only the documented Clarity origins are added:
+				// script-src stays exact (www.clarity.ms, no wildcard); connect-src and
+				// img-src use https://*.clarity.ms to cover the load-balanced letter
+				// hosts (Microsoft documented pattern). No unsafe-eval, no unrelated
+				// directive weakened. When disabled, the CSP is unchanged.
 				...(command === 'build' && {
 					csp: {
 						mode: 'hash',
@@ -71,11 +87,11 @@ export default defineConfig(({ command }) => {
 							)[],
 							'style-src': ['self', 'unsafe-inline'],
 							'img-src': ['self', 'data:', ...(analyticsEnabled ? CLARITY_IMAGE_ORIGINS : [])] as (
-								'self' | 'data:' | 'https://www.clarity.ms' | 'https://c.clarity.ms'
+								'self' | 'data:' | 'https://www.clarity.ms' | 'https://*.clarity.ms'
 							)[],
 							'font-src': ['self'],
 							'connect-src': ['self', ...(analyticsEnabled ? CLARITY_CONNECT_ORIGINS : [])] as (
-								'self' | 'https://www.clarity.ms' | 'https://c.clarity.ms'
+								'self' | 'https://www.clarity.ms' | 'https://*.clarity.ms'
 							)[],
 							'object-src': ['none'],
 							'base-uri': ['none'],

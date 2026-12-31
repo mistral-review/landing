@@ -2,7 +2,8 @@
 	import {
 		trackAiPromptCopy,
 		trackInstallCommandCopy,
-		trackSetupCommandCopy
+		trackSetupCommandCopy,
+		type SetupCommandName
 	} from '#lib/services/clarity.service.ts';
 	import Icon from './Icon.svelte';
 
@@ -26,7 +27,7 @@
 		 */
 		tracking?:
 			| { type: 'install'; platform: 'linux-macos' | 'windows' }
-			| { type: 'setup'; command: string }
+			| { type: 'setup'; command: SetupCommandName }
 			| { type: 'ai-prompt' };
 	}
 
@@ -48,23 +49,32 @@
 	/** Fire the categorical analytics event for a successful copy. */
 	function trackCopy(): void {
 		if (!tracking) return;
-		if (tracking.type === 'install') trackInstallCommandCopy(tracking.platform);
-		else if (tracking.type === 'setup') trackSetupCommandCopy(tracking.command);
-		else if (tracking.type === 'ai-prompt') trackAiPromptCopy();
+		// Analytics must never break copy feedback: isolate any vendor error.
+		try {
+			if (tracking.type === 'install') trackInstallCommandCopy(tracking.platform);
+			else if (tracking.type === 'setup') trackSetupCommandCopy(tracking.command);
+			else if (tracking.type === 'ai-prompt') trackAiPromptCopy();
+		} catch {
+			// Analytics failure is silent: the copy already succeeded.
+		}
 	}
 
 	async function copyCommand(): Promise<void> {
 		try {
 			await navigator.clipboard.writeText(command);
 			status = 'copied';
-			trackCopy();
 		} catch {
 			// Clipboard access refused or unavailable (permission denied, non-secure
 			// context): fall back to selecting the text so the user can copy it
 			// manually with the keyboard.
 			status = 'manual';
 			selectCommand();
+			return;
 		}
+		// Fire analytics AFTER the copy result is set, isolated from the
+		// clipboard try/catch so a vendor error never shows "Clipboard
+		// unavailable" after a successful copy.
+		trackCopy();
 	}
 
 	function selectCommand(): void {

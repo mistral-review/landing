@@ -3,7 +3,8 @@
 		trackDocLinkClick,
 		trackReleaseLinkClick,
 		trackSetupGuideClick,
-		trackSourceLinkClick
+		trackSourceLinkClick,
+		type DocName
 	} from '#lib/services/clarity.service.ts';
 	import Icon from './Icon.svelte';
 
@@ -21,7 +22,7 @@
 			| { type: 'setup-guide' }
 			| { type: 'source'; location: 'hero' | 'header' | 'footer' }
 			| { type: 'release'; target: 'cli' | 'workflow' }
-			| { type: 'doc'; doc: string };
+			| { type: 'doc'; doc: DocName };
 	}
 
 	let { href, label, lastWord, tracking }: Props = $props();

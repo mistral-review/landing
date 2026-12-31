@@ -1004,8 +1004,14 @@ test.describe('analytics (disabled build — no PUBLIC_CLARITY_PROJECT_ID)', () 
 	}) => {
 		const requests: string[] = [];
 		page.on('request', (request) => requests.push(request.url()));
-		// Simulate an ad blocker: abort any Clarity request.
-		await page.route('**/clarity.ms/**', (route) => route.abort());
+		// Simulate an ad blocker: abort any Clarity request. The glob
+		// `**clarity.ms**` (no slashes) matches ALL Clarity hosts including
+		// www.clarity.ms — `**/clarity.ms/**` would NOT match it.
+		const aborted: string[] = [];
+		await page.route('**clarity.ms**', (route) => {
+			aborted.push(route.request().url());
+			return route.abort();
+		});
 		await page.goto(LANDING);
 		await page.waitForLoadState('networkidle');
 		for (const url of requests) {
@@ -1017,7 +1023,12 @@ test.describe('analytics (disabled build — no PUBLIC_CLARITY_PROJECT_ID)', () 
 
 	test('footer claims the page collects nothing when analytics is disabled', async ({ page }) => {
 		await page.goto(LANDING);
-		await expect(page.getByText(/collects nothing/i)).toBeVisible();
+		// Full sentence assertion: catches the "cookieand" typo (missing
+		// space before the {#if} block). Uses a whitespace-tolerant regex
+		// because the HTML source wraps the text across lines.
+		const legal = page.locator('.site-footer__legal');
+		await expect(legal).toContainText(/This page sets no cookie\s+and\s+collects nothing\./);
+		await expect(legal).not.toContainText(/cookieand/);
 		await expect(page.getByText(/Audience measurement/i)).toHaveCount(0);
 	});
 });

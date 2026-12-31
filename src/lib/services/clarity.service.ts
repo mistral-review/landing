@@ -20,7 +20,7 @@
  */
 
 import { browser } from '$app/env';
-import { analyticsEnabled } from '#lib/analytics.ts';
+import { analyticsEnabled, clarityAllowedHosts } from '#lib/analytics.ts';
 
 /** Semantic event names. Categorical constants only — never dynamic values. */
 export type ClarityEventName =
@@ -44,6 +44,14 @@ export type ClarityTagKey =
 	| 'utm_campaign'
 	| 'utm_content';
 
+/** Categorical setup/lifecycle command names. Literal union, never raw command text. */
+export type SetupCommandName =
+	'setup' | 'setup-terminal' | 'setup-web' | 'self-update' | 'update' | 'doctor' | 'uninstall';
+
+/** Categorical documentation names. Literal union, never URLs. */
+export type DocName =
+	'configuration' | 'update' | 'doctor' | 'uninstall' | 'cli-quickstart' | 'api-keys';
+
 /** Minimal signature of the Clarity queue / vendor function. */
 type ClarityFunction = (...args: unknown[]) => void;
 
@@ -53,8 +61,22 @@ declare global {
 	}
 }
 
+/**
+ * Hostname guard: only allowed hosts (production domains by default,
+ * overridable at build time for tests) may send analytics. localhost,
+ * preview deployments and any other origin must never reach the production
+ * Clarity project, even when the build embeds the project ID. This is a
+ * runtime guard on top of the build-time opt-in — the issue forbids
+ * development/preview/test traffic to production.
+ */
+function isAllowedHost(): boolean {
+	if (!browser) return false;
+	return clarityAllowedHosts.includes(window.location.hostname);
+}
+
 function getClarity(): ClarityFunction | undefined {
 	if (!browser || !analyticsEnabled) return undefined;
+	if (!isAllowedHost()) return undefined;
 	if (typeof window.clarity !== 'function') return undefined;
 	return window.clarity;
 }
@@ -99,7 +121,7 @@ export function trackAiPromptCopy(): void {
  * Setup/lifecycle command copied (setup, update, doctor, uninstall…).
  * `command` is the categorical command name, never the command line.
  */
-export function trackSetupCommandCopy(command: string): void {
+export function trackSetupCommandCopy(command: SetupCommandName): void {
 	setTag('command', command);
 	trackEvent('setup_command_copy');
 }
@@ -125,7 +147,7 @@ export function trackReleaseLinkClick(target: 'cli' | 'workflow'): void {
 }
 
 /** Documentation link clicked. `doc` is a categorical document name. */
-export function trackDocLinkClick(doc: string): void {
+export function trackDocLinkClick(doc: DocName): void {
 	setTag('doc', doc);
 	trackEvent('doc_link_click');
 }
@@ -134,8 +156,15 @@ export function trackDocLinkClick(doc: string): void {
  * Preserve UTM parameters (source, medium, campaign, content) as Clarity
  * session tags so social posts can be correlated with aggregated visits.
  * Only the four documented categorical parameters are read; any other query
- * parameter is ignored. Values are truncated to a safe length.
+ * parameter is ignored.
+ *
+ * Values must match ^[a-z0-9_-]{1,64}$ — a short categorical slug. Anything
+ * else (emails, URLs, free text, personal data) is rejected and never sent.
+ * This prevents raw UTM values from leaking personal identifiers into
+ * analytics payloads.
  */
+const UTM_VALUE_PATTERN = /^[a-z0-9_-]{1,64}$/;
+
 export function preserveUtmParameters(search: string): void {
 	if (!analyticsEnabled) return;
 	const params = new URLSearchParams(search);
@@ -147,6 +176,10 @@ export function preserveUtmParameters(search: string): void {
 	} as const;
 	for (const [param, tag] of Object.entries(mapping)) {
 		const value = params.get(param);
-		if (value) setTag(tag, value.slice(0, 128));
+		if (value && UTM_VALUE_PATTERN.test(value)) {
+			setTag(tag, value);
+		}
+		// Values that don't match the categorical slug pattern are silently
+		// dropped: never forwarded to the vendor.
 	}
 }

@@ -73,16 +73,22 @@
 		<a href={links.social.linkedin}>LinkedIn</a>
 		<a href={links.social.bluesky}>Bluesky</a>
 	</nav>
-	<p class="wrap site-footer__legal">
-		Independent project. Not affiliated with, endorsed by or supported by Mistral AI or GitHub. Code
-		under <a href={links.license}>Apache-2.0</a>; the bundled fonts keep
-		<a href={links.thirdPartyNotices}>their own licenses</a>. This page sets no cookie{#if analyticsEnabled}
-			. Audience measurement (Microsoft Clarity) is disabled by default and only activates with your
-			explicit consent; no personal data, credentials or pull request content is ever collected.
-		{:else}
-			and collects nothing.
-		{/if}
-	</p>
+	{#if analyticsEnabled}
+		<p class="wrap site-footer__legal">
+			Independent project. Not affiliated with, endorsed by or supported by Mistral AI or GitHub.
+			Code under <a href={links.license}>Apache-2.0</a>; the bundled fonts keep
+			<a href={links.thirdPartyNotices}>their own licenses</a>. This page sets no cookie. Audience
+			measurement (Microsoft Clarity) is disabled by default and only activates with your explicit
+			consent; no personal data, credentials or pull request content is ever collected.
+		</p>
+	{:else}
+		<p class="wrap site-footer__legal">
+			Independent project. Not affiliated with, endorsed by or supported by Mistral AI or GitHub.
+			Code under <a href={links.license}>Apache-2.0</a>; the bundled fonts keep
+			<a href={links.thirdPartyNotices}>their own licenses</a>. This page sets no cookie and
+			collects nothing.
+		</p>
+	{/if}
 </footer>
 
 <style>
