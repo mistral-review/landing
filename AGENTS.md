@@ -48,7 +48,7 @@ README "Analytics → Tests" section and
 - `pnpm validate:workflows`: offline lint of `.github/workflows/` (pinned
   SHAs, permissions, deploy gates, secret scoping, required check name).
 
-Before opening a PR, run the checks CI runs, in the same order:
+Before opening a PR, run the checks CI runs:
 
 1. `pnpm format:check` (fix formatting with `pnpm format`).
 2. `pnpm lint`.
@@ -59,6 +59,18 @@ Before opening a PR, run the checks CI runs, in the same order:
 6. `pnpm test:analytics` and `BASE_PATH=/ pnpm test:analytics`.
 7. `pnpm test:analytics-guard` and `BASE_PATH=/ pnpm test:analytics-guard`.
 8. `pnpm validate:workflows`.
+9. Smoke-test the root build locally, as CI's last step does — the
+   script retries with backoff, so it can run right after the preview
+   starts. The suites above rewrite `build/`, so redo the root build
+   just before:
+
+   ```bash
+   pnpm build:root
+   BASE_PATH=/ pnpm preview --port 4180 --strictPort &
+   SERVER_PID=$!
+   node scripts/smoke-test.mjs --url http://localhost:4180/ --expect-canonical https://mistral-review.com/
+   kill $SERVER_PID
+   ```
 
 CI also runs actionlint, zizmor, OpenTofu/tflint and offline deploy
 dry-runs — only useful locally when touching workflows or `infra/`.
