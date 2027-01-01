@@ -14,12 +14,14 @@ manual fallback) and the production root site `https://mistral-review.com/`
 - `pnpm dev`: dev server on <http://localhost:5173/landing/>.
 - `pnpm format` / `pnpm format:check`: format / verify formatting with
   Prettier. Run `pnpm format` before committing.
+- `pnpm lint`: ESLint, zero warnings (`--max-warnings 0`).
 - `pnpm check`: `svelte-kit sync` + `svelte-check` type checking.
 - `pnpm build`: prerender the `/landing/` build into `build/`.
 - `pnpm build:root`: prerender the production root build (`BASE_PATH=/`).
 - `pnpm test`: Playwright tests (`tests/landing.spec.ts`, desktop + mobile
-  projects) against the `/landing/` build. Run `pnpm test:install` once to
-  install Chromium.
+  projects on Chromium and WebKit) against the `/landing/` build. Install
+  both browsers once: `pnpm exec playwright install chromium webkit`
+  (`pnpm test:install` installs only Chromium).
 - `pnpm test:root`: the same tests against the root build (`BASE_PATH=/`).
 - `pnpm test:analytics`: analytics tests (`tests/analytics.spec.ts`, config
   `playwright.analytics.config.ts`) against a build with a **fixture** Clarity
@@ -46,8 +48,31 @@ README "Analytics → Tests" section and
 - `pnpm validate:workflows`: offline lint of `.github/workflows/` (pinned
   SHAs, permissions, deploy gates, secret scoping, required check name).
 
-When verifying changes, run both test targets: `pnpm test` and
-`pnpm test:root`.
+Before opening a PR, run the checks CI runs, in the same order:
+
+1. `pnpm format:check` (fix formatting with `pnpm format`).
+2. `pnpm lint`.
+3. `pnpm check`.
+4. `pnpm build` and `pnpm build:root`.
+5. `pnpm test` and `pnpm test:root`. CI does not run `pnpm test:root`:
+   on the root target it runs the build, analytics suites and dry-runs.
+6. `pnpm test:analytics` and `BASE_PATH=/ pnpm test:analytics`.
+7. `pnpm test:analytics-guard` and `BASE_PATH=/ pnpm test:analytics-guard`.
+8. `pnpm validate:workflows`.
+
+CI also runs actionlint, zizmor, OpenTofu/tflint and offline deploy
+dry-runs — only useful locally when touching workflows or `infra/`.
+
+## Pull requests and releases
+
+- CI runs on pull requests targeting `main` and on pushes to `main`, not
+  on a branch push alone: open a PR to get the checks.
+- The required check is `Verify (format, types, build, tests)`; a ruleset
+  on `main` enforces it and blocks force pushes and deletion.
+- PRs are squash-merged with a Conventional Commits title
+  (`<type>(<scope>): <description>`).
+- A merge deploys nothing: deployments are manual — both deploy workflows
+  are `workflow_dispatch`-only (from `main`, typing `DEPLOY`).
 
 ## Repository layout
 
@@ -87,6 +112,16 @@ When verifying changes, run both test targets: `pnpm test` and
 - `infra/`: OpenTofu stack managed by a parallel workstream — do not edit,
   format or stage it.
 
+## Review context
+
+- The product is a public static site: review it on desktop and mobile,
+  on Chromium and WebKit, for both build targets (`/landing/` and `/`).
+- What matters in review: a broken page, a wrong external URL or CLI
+  command displayed (`src/lib/links.ts`, `src/lib/commands.ts`), data
+  collection that is not announced, an exposed secret.
+- The test tooling (containment proxy, workflow lint, deploy scripts) is
+  not the product — the shipped artifact is the static build in `build/`.
+
 ## Rules
 
 - Formatting follows `.prettierrc`: tabs, single quotes, no trailing
@@ -109,6 +144,8 @@ When verifying changes, run both test targets: `pnpm test` and
   maintainer-authorized for v0.3.0; the default remains no-collection.
   The Clarity project ID is public; the Data Export API token is private
   and must never appear in this repository.
+- Automated tests never contact a real external service, even with a fake
+  identifier: they use the existing mocks, fixtures and deny-all proxy.
 - Workflows: pin every action to a full 40-character commit SHA, keep
   top-level permissions read-only, and never reference the `secrets`
   context in build/validate jobs — secrets are scoped to the `production`
